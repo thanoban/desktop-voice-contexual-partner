@@ -10,6 +10,7 @@ import { ContextPermissionDialog } from "@/components/ContextPermissionDialog";
 import { ModelSetupPanel } from "@/components/ModelSetupPanel";
 import { AboutDialog } from "@/components/AboutDialog";
 import { VoiceGallery, VOICE_CATALOG } from "@/components/VoiceGallery";
+import { QuietCompanySettings } from "@/components/QuietCompanySettings";
 import { ProviderSettings } from "@/components/ProviderSettings";
 
 const PERSONALITIES = [
@@ -29,6 +30,7 @@ interface Props {
 export function SettingsPanel({ open, onClose }: Props) {
   const { settings, update, load } = useSettingsStore();
   const models = useOllamaStore((s) => s.models);
+  const pollModels = useOllamaStore((s) => s.poll);
   const [localEndpoint, setLocalEndpoint] = useState(settings.endpoint);
   const [audioDevices, setAudioDevices] = useState<AudioDevice[]>([]);
   const [memoryCount, setMemoryCount] = useState(0);
@@ -45,10 +47,11 @@ export function SettingsPanel({ open, onClose }: Props) {
   useEffect(() => { setLocalEndpoint(settings.endpoint); }, [settings.endpoint]);
   useEffect(() => {
     if (open) {
+      void pollModels();
       getAudioDevices().then(setAudioDevices).catch(() => null);
       getMemoryCount().then(setMemoryCount).catch(() => null);
     }
-  }, [open]);
+  }, [open, pollModels, settings.endpoint]);
 
   if (!open) return null;
 
@@ -225,6 +228,10 @@ export function SettingsPanel({ open, onClose }: Props) {
           <p style={{ fontSize: "11px", color: "var(--text-muted)" }}>
             0.0 = flat · 0.67 = default · 1.0 = very expressive
           </p>
+        </Section>
+
+        <Section title="Quiet Company">
+          <QuietCompanySettings />
         </Section>
 
         {/* Voice Input */}

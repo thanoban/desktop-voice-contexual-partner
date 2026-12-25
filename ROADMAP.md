@@ -1,10 +1,10 @@
 # VoicePartner — implementation roadmap
 
-Status date: 2026-11-21. This roadmap is an implementation ledger, not a calendar promise. A stage is complete only when its exit evidence exists. Planned support is not shipped support. See the [current system review](docs/system-review-2026-11-21.md) for prioritized repair gates R01–R12 and the full remaining-work sequence.
+Status date: 2026-12-26. This roadmap is an implementation ledger, not a calendar promise. A stage is complete only when its exit evidence exists. Planned support is not shipped support. See the [current review](docs/system-review-2026-12-26.md) for the state of repair gates R01–R12 and what remains.
 
 ## Current baseline
 
-The plan was published at `bc734ce` on `main`, with earlier local documents preserved at `docs/archive/`. S0/S1 remain in progress. Shared conversation/audio recovery and deletion guards are committed; schema v9 adds FTS5/vector fusion, provenance, document revisions/citations and retention. S3 text-provider adapters/settings/keyring are implemented, but private-local enforcement misses auxiliary requests and UI readiness still depends on Ollama. Runtime automation is absent from main. Existing features still require live and installed qualification; no whole stage is newly marked complete.
+S0–S3 are in progress; no whole stage is complete. Private routing, cancellation, readiness and error-handling repairs (R01–R07) are closed in code. Schema v10 adds the MCP client, permission policy and activity ledger, and granted tools can be used from conversation. Speech starts while a reply is being generated. Database encryption, live-service, audio-hardware and installed-build qualification remain open.
 
 ### Current implementation evidence
 
@@ -14,7 +14,7 @@ The plan was published at `bc734ce` on `main`, with earlier local documents pres
 | Contract foundations | unit-tested | Rust domain types, TypeScript mirrors, JSON schemas and fixtures |
 | Session creation semantics | unit-tested | A new session transaction closes prior open sessions; legacy reuse remains tested |
 | Verification pipeline | implemented | `scripts/verify.ps1` and `.github/workflows/verify.yml` |
-| Current automated suite | partially verified; disk blocked | 2026-11-21: five JSON syntax/basic-invariant checks, frontend production build, eight frontend regressions, fmt and strict Clippy passed. Rust tests could not link due to full D: (`LNK1180` / no space); native build not reached. October's full 57-test pass is historical |
+| Current automated suite | passed 2026-12-26 | Full `scripts/verify.ps1` gate: contracts, frontend build, 12 Node tests, formatting, strict Clippy, 200 Rust tests and debug application build |
 | Recording completion and input formats | unit-tested | Explicit worker completion replaces fixed delay; f32/i16/u16 capture and bounded buffers compile; resampling tests pass |
 | Ollama stream framing | unit-tested | Split JSON, split UTF-8, multi-frame chunks, malformed frames and final frames are covered |
 | Typed text fallback | implemented | Keyboard-accessible composer supports Enter to send and Shift+Enter for multiline drafts |
@@ -30,7 +30,9 @@ The plan was published at `bc734ce` on `main`, with earlier local documents pres
 | Context revocation | unit-tested | Stop sharing disables automatic capture and clears manual context; automatic mode requires consent; changing workspace revokes context permission. Invalid settings and transactional rollback are covered. Queued/in-flight disclosure cancellation remains open |
 | Pending writes, document revisions and retention | implemented; current verification below | Project/source guards invalidate deleted work; document chunks stage under revisions and active revision publishes at successful completion. Startup/manual expiry and scoped history deletion are present. Real migration/recovery and long-session expiry policy remain open |
 | Windows test/application manifest | build-verified | MSVC linker embeds Common Controls v6 for both test harnesses and app; Tauri icon/version resources remain separate to avoid duplicate manifests. Rust tests and native debug application build pass |
-| Text-provider foundations | implemented; current verification below | Ollama, OpenAI-compatible and Anthropic streams; selected-route checks, destination UI, keyring references. Whole-pipeline privacy, route pinning and cloud readiness repairs R01–R05 remain open |
+| Text-provider foundations | unit-tested | Ollama, OpenAI-compatible and Anthropic streams; route pinned at admission; every inference stage authorized by the routing profile; redirects refused; provider-neutral readiness |
+| MCP, permissions and activity ledger | unit-tested | stdio and Streamable HTTP, discovery with schema hashes, per-workspace grants, one-use approvals, unknown-outcome handling, tools in conversation. Fake servers only |
+| Phrase speech, silent mode and check-ins | unit-tested | Phrase splitting, ordered playback and cancellation; quiet hours and suppression rules. Not checked by ear; engines restart per phrase |
 | Live voice, paid-provider, automation and installed-device behavior | not qualified | Requires the later stage gates below; adapter unit tests do not prove live support |
 
 ## Stage gates

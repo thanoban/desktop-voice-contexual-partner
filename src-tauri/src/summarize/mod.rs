@@ -1,6 +1,11 @@
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 
+use crate::llm::provider::{error_from_response, read_bounded, redact_transport_error};
+use crate::llm::router::AuxiliaryRoute;
+
+const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+
 #[derive(Deserialize)]
 struct OllamaResponse {
     message: OllamaMessage,
@@ -14,10 +19,11 @@ struct OllamaMessage {
 /// Asks Ollama (non-streaming) to produce a 2-3 sentence memory summary
 /// of recent conversation turns.
 pub async fn summarize_session(
-    endpoint: &str,
+    route: &AuxiliaryRoute,
     model: &str,
     turns: &[(String, String)],
 ) -> Result<String> {
+    route.admit_model(model).map_err(|e| anyhow!(e))?;
     if turns.is_empty() {
         return Err(anyhow!("No turns to summarize"));
     }
@@ -38,11 +44,10 @@ pub async fn summarize_session(
         transcript
     );
 
-    let client = reqwest::Client::new();
-    let url = format!("{}/api/chat", endpoint.trim_end_matches('/'));
+    let client = crate::llm::client::build_client()?;
 
     let resp = client
-        .post(&url)
+        .post(route.url("/api/chat"))
         .json(&serde_json::json!({
             "model": model,
             "stream": false,
@@ -58,16 +63,15 @@ pub async fn summarize_session(
         .timeout(std::time::Duration::from_secs(60))
         .send()
         .await
-        .map_err(|e| anyhow!("Summarize request failed: {}", e))?;
+        .map_err(|e| redact_transport_error("Summary", e))?;
 
     if !resp.status().is_success() {
-        return Err(anyhow!("Summarize API error: {}", resp.status()));
+        return Err(error_from_response("Ollama summary", resp, None, &transcript).await);
     }
 
-    let data: OllamaResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow!("Failed to parse summary: {}", e))?;
+    let body = read_bounded(resp, MAX_RESPONSE_BYTES).await?;
+    let data: OllamaResponse =
+        serde_json::from_slice(&body).map_err(|_| anyhow!("Summary response was not valid"))?;
 
     let summary = data.message.content.trim().to_string();
     if summary.is_empty() {

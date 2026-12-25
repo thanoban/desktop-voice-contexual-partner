@@ -118,7 +118,7 @@ export function Onboarding({ onDone }: Props) {
             <h1 style={{ fontSize: "22px", fontWeight: 700 }}>A few things to know</h1>
             <div style={{ textAlign: "left", display: "flex", flexDirection: "column", gap: "12px", fontSize: "14px", color: "var(--text-muted)", lineHeight: 1.7 }}>
               <p>✦ VoicePartner is an <strong style={{ color: "var(--text-primary)" }}>AI companion</strong>, not a therapist or a replacement for human connection.</p>
-              <p>✦ All your data — conversations, memories, documents — stays <strong style={{ color: "var(--text-primary)" }}>entirely on your machine</strong>. Nothing is sent to the cloud.</p>
+              <p>✦ Conversations, memories and documents are <strong style={{ color: "var(--text-primary)" }}>stored on this PC</strong>. In the default Private local mode they are processed here too. If you choose a cloud provider or connect a tool, what you share with it is sent to that service.</p>
               <p>✦ If you&apos;re ever in distress, VoicePartner will gently point you toward <strong style={{ color: "var(--text-primary)" }}>real human support</strong>.</p>
               <p>✦ The companion has limitations and can be wrong. Don&apos;t use it for medical, legal, or mental health advice.</p>
             </div>
@@ -187,7 +187,7 @@ export function Onboarding({ onDone }: Props) {
             <h1 style={{ fontSize: "22px", fontWeight: 700 }}>Connect to Ollama</h1>
             <p style={{ color: "var(--text-muted)", fontSize: "14px", lineHeight: 1.6 }}>
               VoicePartner uses <strong style={{ color: "var(--text-primary)" }}>Ollama</strong> to run your
-              AI model locally. No cloud, no subscriptions.
+              AI model on this PC. You can choose a cloud provider later in Settings.
             </p>
 
             {status === "connected" ? (
@@ -246,7 +246,7 @@ export function Onboarding({ onDone }: Props) {
                     color: "var(--warning)",
                   }}
                 >
-                  {status === "connecting" ? "Checking for Ollama…" : "Ollama not detected. Follow these steps:"}
+                  {status === "connecting" ? "Checking for Ollama…" : "Ollama not detected. Follow these steps, or skip and choose another provider in Settings:"}
                 </div>
 
                 {status !== "connecting" && (

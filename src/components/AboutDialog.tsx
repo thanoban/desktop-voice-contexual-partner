@@ -49,7 +49,7 @@ export function AboutDialog({ onClose }: Props) {
           </div>
           <div style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "6px", lineHeight: 1.6 }}>
             Local-first AI voice companion<br />
-            No cloud · No subscriptions · All data stays on your machine
+            Private local mode keeps chat on this PC · Cloud providers and tools are your choice
           </div>
         </div>
 

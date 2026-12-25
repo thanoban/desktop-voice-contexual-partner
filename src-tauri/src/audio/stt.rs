@@ -56,6 +56,7 @@ fn whisper_command(wav_path: &Path, binary: &str, model: &str) -> Command {
     // Whisper appends .txt to its output base; without -of it appends to
     // the full input filename (.wav.txt), outside our tracked cleanup path.
     command.arg("-of").arg(wav_path.with_extension(""));
+    crate::process::hide_window(command.as_std_mut());
     command
 }
 

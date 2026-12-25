@@ -4,25 +4,25 @@ Design date: 2026-09-27. This describes observed code and the proposed target se
 
 ## 1. Current implementation
 
-Current implementation reviewed on 2026-11-21 at `61e483f`. The plan was published at `bc734ce`; reliability, schema v9 retrieval/retention and provider work followed. See the [system review](docs/system-review-2026-11-21.md) for prioritized findings and evidence boundaries. Original local planning edits are preserved in [the archive](docs/archive/README.md).
+Current implementation reviewed on 2026-12-26 at schema v10. See the [current review](docs/system-review-2026-12-26.md) for closed repairs, additions and evidence boundaries. Original local planning edits are preserved in [the archive](docs/archive/README.md).
 
 | Subsystem | Observed implementation | Required change |
 |---|---|---|
 | Desktop | Tauri main window, tray, widget; revisioned backend transcript and audio snapshots | Installed two-window, device-recovery and shortcut qualification |
 | Capture | CPAL, bounded buffers, supported sample formats, explicit WAV completion, worker-exit monitoring and error-triggered stop | Persistent recognition, VAD and device recovery qualification |
 | Recognition | Owned cancellable whisper.cpp process per recording; bounded output; English hardcoded | Warm worker, partial transcripts and direct-device latency qualification |
-| Reasoning | Ollama/OpenAI-compatible/Anthropic streaming adapters, routing settings and generation cancellation | Whole-pipeline destination enforcement, route pinning, provider-neutral readiness and live qualification |
-| Speech | Per-request Piper/SAPI/Kokoro; PowerShell WAV playback | Phrase streaming, persistent inference, native playback |
+| Reasoning | Ollama/OpenAI-compatible/Anthropic streaming adapters, routing settings and generation cancellation | Live provider qualification |
+| Speech | Phrases synthesized ahead during generation with Piper/SAPI/Kokoro; ordered PowerShell WAV playback | Persistent inference, native playback |
 | Stop | Tracked synthesis/playback subprocesses and explicit stop outcomes | Hardware qualification, native playback queue and consumed offsets |
-| Context | Window title and manual note; stop revokes auto capture; switching project revokes context permission | Scoped grants on every entry point and revocation of already queued disclosures |
+| Context | Window title and manual note; stop revokes auto capture; switching project revokes context permission | Revocation of already queued disclosures |
 | Memory/RAG | Project-scoped FTS5 lexical/exact paged vector fusion, model/dimension provenance, document revisions and citations | Vector scalability, same-name source disambiguation and migration/recovery qualification |
 | Sessions | Explicit session creation, scoped history/workspaces, retention limits and history deletion | Long-session expiry policy and installed recovery qualification |
-| Storage | Bundled ordinary SQLite; Windows Credential Manager provider-key backend | Database encryption, backup/restore and real-account qualification |
-| Integration | Tauri commands/frontend wrappers and domain contracts | Runtime MCP, policy/ledger, external-job lifecycle and local API services |
+| Storage | Bundled ordinary SQLite with a checked copy before schema upgrades; Windows Credential Manager provider-key backend | Database encryption, restore flow and real-account qualification |
+| Integration | MCP client (stdio, Streamable HTTP), grants, approvals, activity ledger and tools in conversation | Live server qualification, external-job lifecycle and local API services |
 
 Windows CI, canonical contract fixtures and the local verification script exist. Consult [the roadmap](ROADMAP.md) for the latest executed checks. Build and unit-test evidence does not qualify live speech, integrations, installer behavior or companionship outcomes.
 
-Also address TTS error cleanup, temporary files, model download integrity, and the currently disabled Content Security Policy before expanding privileged automation.
+Model downloads are hash-checked and a restrictive Content Security Policy is set; qualify both in an installed build before expanding privileged automation.
 
 ## 2. Target topology
 

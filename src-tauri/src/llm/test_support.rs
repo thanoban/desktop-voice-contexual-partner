@@ -10,6 +10,8 @@ use tokio::task::JoinHandle;
 pub struct FakeResponse {
     pub status: &'static str,
     pub content_type: &'static str,
+    /// Redirect target for tests proving redirects are not followed.
+    pub location: Option<String>,
     pub chunks: Vec<Vec<u8>>,
     pub chunk_delay: Duration,
     /// Keep the connection open after the last chunk (stall/cancel tests).
@@ -21,6 +23,7 @@ impl FakeResponse {
         Self {
             status: "200 OK",
             content_type: "text/event-stream",
+            location: None,
             chunks: chunks
                 .iter()
                 .map(|chunk| chunk.as_bytes().to_vec())
@@ -47,8 +50,14 @@ pub async fn serve_once(response: FakeResponse) -> (String, JoinHandle<String>) 
         let (mut socket, _) = listener.accept().await.unwrap();
         let request = read_request(&mut socket).await;
         let head = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nConnection: close\r\n\r\n",
-            response.status, response.content_type
+            "HTTP/1.1 {}\r\nContent-Type: {}\r\n{}Connection: close\r\n\r\n",
+            response.status,
+            response.content_type,
+            response
+                .location
+                .as_ref()
+                .map(|location| format!("Location: {location}\r\n"))
+                .unwrap_or_default()
         );
         let _ = socket.write_all(head.as_bytes()).await;
         for chunk in &response.chunks {

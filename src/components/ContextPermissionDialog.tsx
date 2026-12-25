@@ -44,7 +44,7 @@ export function ContextPermissionDialog({ onAllow, onDeny }: Props) {
 
         <ul style={{ fontSize: "12px", color: "var(--text-muted)", lineHeight: 1.8, paddingLeft: "18px" }}>
           <li>Only the window <em>title</em> is read — not content or keystrokes</li>
-          <li>Data stays on your machine and is never sent anywhere</li>
+          <li>The title is sent to the AI provider you choose: this PC with local Ollama, or that company&apos;s servers with a cloud provider</li>
           <li>You can turn this off anytime in Settings → Voice Input</li>
         </ul>
 

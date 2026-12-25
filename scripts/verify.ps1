@@ -9,8 +9,8 @@ try {
     & npm.cmd run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
 
-    & node.exe --test scripts/test-conversation-snapshot.mjs scripts/test-voice-interaction.mjs
-    if ($LASTEXITCODE -ne 0) { throw "Conversation snapshot regression tests failed." }
+    & npm.cmd test
+    if ($LASTEXITCODE -ne 0) { throw "Contract or conversation tests failed." }
 
     & cargo.exe fmt --manifest-path src-tauri/Cargo.toml --all -- --check
     if ($LASTEXITCODE -ne 0) { throw "Rust formatting check failed." }

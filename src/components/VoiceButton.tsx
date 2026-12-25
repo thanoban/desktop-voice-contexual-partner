@@ -68,7 +68,7 @@ export function VoiceButton({ disabled, voiceReady = true, onNeedsSetup }: Props
   };
 
   const labels: Record<typeof state, string> = {
-    idle:       disabled ? "Ollama not running" : "Press Space to Speak",
+    idle:       disabled ? "AI provider not ready" : "Press Space to Speak",
     listening:  "Listening… press Space to send",
     processing: "Thinking… tap to stop",
     speaking:   "Speaking… press Space to stop",

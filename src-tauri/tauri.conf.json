@@ -55,7 +55,7 @@
     "copyright": "Copyright © 2026 VoicePartner. Licensed under AGPL-3.0.",
     "category": "Productivity",
     "shortDescription": "Your local-first AI voice companion",
-    "longDescription": "VoicePartner is a private, local-first desktop companion that listens, talks, and remembers — no cloud, no subscriptions, all AI runs on your machine.",
+    "longDescription": "VoicePartner is a private, local-first desktop companion that listens, talks, and remembers. Private local mode runs AI on your machine; cloud providers and tools are optional.",
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,

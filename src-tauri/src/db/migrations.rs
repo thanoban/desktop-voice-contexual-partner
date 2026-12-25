@@ -1,5 +1,8 @@
 use rusqlite::Connection;
 
+/// Newest schema this build creates.
+pub const LATEST_VERSION: i64 = 10;
+
 pub fn run(conn: &Connection) -> anyhow::Result<()> {
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
@@ -168,7 +171,7 @@ pub fn run(conn: &Connection) -> anyhow::Result<()> {
     }
 
     // v9: document identity/revisions, embedding provenance, FTS5 lexical
-    // index and retention settings. Independent of the v8 integration tables.
+    // index and retention settings. Independent of the v10 integration tables.
     if version < 9 {
         let transaction = conn.unchecked_transaction()?;
         transaction.execute_batch(
@@ -533,7 +536,7 @@ mod tests {
                 row.get(0)
             })
             .expect("version");
-        assert_eq!(version, 9);
+        assert_eq!(version, super::LATEST_VERSION);
 
         let provenance = |id: &str| -> (Option<String>, Option<i64>) {
             connection
@@ -590,6 +593,48 @@ mod tests {
         assert_eq!(retention.as_deref(), Some("0"));
         // Re-running is a no-op.
         run(&connection).expect("idempotent migration");
+    }
+
+    #[test]
+    fn migration_ten_adds_integration_tables_to_a_v9_database() {
+        const TABLES: [&str; 6] = [
+            "execution_events",
+            "execution_runs",
+            "approval_requests",
+            "permission_grants",
+            "capability_snapshots",
+            "integration_connections",
+        ];
+        let connection = rusqlite::Connection::open_in_memory().expect("database");
+        run(&connection).expect("current schema");
+        // Return to the schema a v9 release left behind, with user data in it.
+        for table in TABLES {
+            connection
+                .execute_batch(&format!("DROP TABLE {table}"))
+                .expect("known table");
+        }
+        connection
+            .execute("DELETE FROM schema_version WHERE version = 10", [])
+            .unwrap();
+        crate::db::set_setting(&connection, "companion_name", "Kept").unwrap();
+
+        run(&connection).expect("upgrade");
+        run(&connection).expect("idempotent");
+
+        for table in TABLES {
+            let rows: i64 = connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .expect("integration table");
+            assert_eq!(rows, 0);
+        }
+        assert_eq!(
+            crate::db::get_setting(&connection, "companion_name").as_deref(),
+            Some("Kept")
+        );
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, super::LATEST_VERSION);
     }
 
     #[test]

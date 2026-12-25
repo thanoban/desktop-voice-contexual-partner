@@ -30,6 +30,12 @@ const defaults: Settings = {
   custom_voices: "[]",
   kokoro_model: "",
   kokoro_voices: "",
+  silent_mode: "false",
+  checkins_enabled: "false",
+  checkin_interval_minutes: "90",
+  quiet_hours_start: "20:00",
+  quiet_hours_end: "09:00",
+  checkins_paused_until: "0",
 };
 
 export const useSettingsStore = create<SettingsState>((set) => ({

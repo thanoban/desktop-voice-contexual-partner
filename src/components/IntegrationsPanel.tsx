@@ -366,6 +366,19 @@ function ToolRow({ tool, grant, busy, connected, onReview, onGrant, onRevoke, on
   );
 }
 
+const PRESETS = [
+  {
+    name: "n8n",
+    placeholder: "https://your-n8n/mcp/… (http only for localhost)",
+    help: "In n8n, add an MCP Server Trigger with bearer authentication to a workflow, activate it, then paste its production URL and token.",
+  },
+  {
+    name: "Zapier",
+    placeholder: "https://… from Zapier MCP",
+    help: "In Zapier MCP, create a server and choose its actions, then paste its URL and token. Zapier runs in the cloud, so chat can use it only in Hybrid or Cloud mode.",
+  },
+];
+
 function AddServerForm({ busy, onCancel, onSubmit }: {
   busy: boolean;
   onCancel: () => void;
@@ -378,6 +391,7 @@ function AddServerForm({ busy, onCancel, onSubmit }: {
   const [cwd, setCwd] = useState("");
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
+  const [hint, setHint] = useState<(typeof PRESETS)[number] | null>(null);
 
   const submit = () =>
     onSubmit({
@@ -391,6 +405,16 @@ function AddServerForm({ busy, onCancel, onSubmit }: {
 
   return (
     <div style={{ ...card, gap: "6px" }}>
+      <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+        <Muted>Start from:</Muted>
+        {PRESETS.map((preset) => (
+          <button key={preset.name} type="button" style={secondaryBtn}
+            onClick={() => { setKind("http"); setName(preset.name); setHint(preset); }}>
+            {preset.name}
+          </button>
+        ))}
+      </div>
+      {hint && kind === "http" && <Muted>{hint.help}</Muted>}
       <input aria-label="Integration name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} style={selectStyle} />
       <select aria-label="Transport" value={kind} onChange={(e) => setKind(e.target.value as "stdio" | "http")} style={selectStyle}>
         <option value="stdio">Local program (stdio)</option>
@@ -407,7 +431,7 @@ function AddServerForm({ busy, onCancel, onSubmit }: {
         </>
       ) : (
         <>
-          <input aria-label="Endpoint URL" placeholder="https://… (http only for localhost)" value={url}
+          <input aria-label="Endpoint URL" placeholder={hint?.placeholder ?? "https://… (http only for localhost)"} value={url}
             onChange={(e) => setUrl(e.target.value)} style={selectStyle} />
           <input aria-label="Bearer token" type="password" placeholder="Bearer token (optional, stored in Windows Credential Manager)"
             value={token} onChange={(e) => setToken(e.target.value)} style={selectStyle} autoComplete="off" />

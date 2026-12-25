@@ -197,7 +197,7 @@ pub async fn stream_sse(
     };
 
     if !response.status().is_success() {
-        return Err(error_from_response(label, response, secret).await);
+        return Err(error_from_response(label, response, secret, "").await);
     }
 
     let mut content = String::new();
@@ -257,10 +257,54 @@ fn apply_step(
     }
 }
 
-async fn error_from_response(
+/// Read a body without letting the server decide how much memory it uses.
+pub(crate) async fn read_bounded(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| anyhow!("The connection ended while reading the response"))?
+    {
+        if body.len() + chunk.len() > limit {
+            return Err(anyhow!("The response exceeded the size limit"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// Transport errors carry the URL but never the request body.
+pub(crate) fn redact_transport_error(label: &str, error: reqwest::Error) -> anyhow::Error {
+    anyhow!("{} request failed: {}", label, bounded(&error.to_string()))
+}
+
+const ECHO_WINDOW_CHARS: usize = 16;
+
+/// Servers sometimes repeat the request in an error. Withhold such details so
+/// private text does not reach logs or other views.
+pub(crate) fn withhold_echo(message: &str, sent: &str) -> String {
+    let sent = sent.trim();
+    let chars: Vec<char> = message.chars().collect();
+    let echoed = if sent.chars().count() < ECHO_WINDOW_CHARS {
+        sent.chars().count() >= 4 && message.contains(sent)
+    } else {
+        chars
+            .windows(ECHO_WINDOW_CHARS)
+            .any(|window| sent.contains(&window.iter().collect::<String>()))
+    };
+    if echoed {
+        "details withheld because the server repeated message content".into()
+    } else {
+        message.to_string()
+    }
+}
+
+/// `sent` is private text that must not be echoed back through the error.
+pub(crate) async fn error_from_response(
     label: &str,
     mut response: reqwest::Response,
     secret: Option<&str>,
+    sent: &str,
 ) -> anyhow::Error {
     let status = response.status();
     let mut body = Vec::new();
@@ -277,7 +321,7 @@ async fn error_from_response(
         429 => " (rate limited or out of credit)",
         _ => "",
     };
-    let detail = bounded(&redact(&detail, secret));
+    let detail = withhold_echo(&bounded(&redact(&detail, secret)), sent);
     if detail.is_empty() {
         anyhow!("{} returned HTTP {}{}", label, status, hint)
     } else {
@@ -310,7 +354,7 @@ pub fn redact(message: &str, secret: Option<&str>) -> String {
     }
 }
 
-fn bounded(message: &str) -> String {
+pub(crate) fn bounded(message: &str) -> String {
     let message = message.trim();
     if message.chars().count() <= MAX_ERROR_MESSAGE_CHARS {
         return message.to_string();
@@ -334,6 +378,15 @@ mod tests {
             );
         }
         assert_eq!(ProviderKind::parse("openai"), None);
+    }
+
+    #[test]
+    fn echoed_private_text_is_withheld_from_errors() {
+        let sent = "my landlord is called Priya and lives upstairs";
+        assert!(!withhold_echo("bad prompt: my landlord is called Priya", sent).contains("Priya"));
+        assert!(!withhold_echo("cannot parse 'hello'", "hello").contains("hello"));
+        assert_eq!(withhold_echo("model not found", sent), "model not found");
+        assert_eq!(withhold_echo("model not found", ""), "model not found");
     }
 
     #[test]

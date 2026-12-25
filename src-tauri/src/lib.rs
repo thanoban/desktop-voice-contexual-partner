@@ -13,6 +13,7 @@
 
 mod audio;
 mod commands;
+mod companion;
 mod context;
 mod conversation;
 mod db;
@@ -22,6 +23,7 @@ mod llm;
 mod mcp;
 mod memory;
 mod policy;
+mod process;
 mod rag;
 mod safety;
 mod summarize;
@@ -125,6 +127,11 @@ pub fn run() {
             let conn =
                 rusqlite::Connection::open(&db_path).expect("Failed to open SQLite database");
 
+            if let Some(copy) =
+                db::backup::before_upgrade(&conn, &db_path, db::migrations::LATEST_VERSION)?
+            {
+                tracing::info!("Database backed up to {:?} before upgrading", copy);
+            }
             db::migrations::run(&conn).expect("Database migration failed");
             if let Err(error) = memory::retention::purge_expired(&conn, domain::now_ms()) {
                 tracing::warn!("Retention purge failed: {}", error);
@@ -136,6 +143,7 @@ pub fn run() {
                 context: Mutex::new(SharedContext::default()),
                 conversation: Arc::new(conversation::controller::ConversationController::default()),
             });
+            companion::start(app.handle().clone());
 
             // ── Widget window ─────────────────────────────────────────────────
             tauri::WebviewWindowBuilder::new(
@@ -259,6 +267,7 @@ pub fn run() {
             commands::projects::select_project,
             // System
             commands::system::get_ollama_status,
+            commands::system::get_chat_readiness,
             commands::system::list_models,
             commands::system::expand_to_main,
             commands::system::export_conversation,

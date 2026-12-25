@@ -1,86 +1,48 @@
 use anyhow::{anyhow, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::AppHandle;
 
-/// Speaks `text` using the appropriate TTS engine based on the `voice` prefix:
-///   `sapi:<Name>`   → Windows System.Speech (SAPI)
-///   `kokoro:<id>`   → Kokoro TTS via Python subprocess
-///   anything else   → Piper TTS subprocess
-#[allow(clippy::too_many_arguments)]
+use super::VoiceConfig;
+
+/// Speak one complete text. The engine is chosen by the voice prefix:
+/// `sapi:` (Windows), `kokoro:` (Python) or a Piper voice.
 pub async fn speak_at_epoch(
     app: &AppHandle,
-    piper_binary: &str,
-    voice: &str,
+    voice: VoiceConfig,
     text: &str,
-    speed: f32,
-    expressiveness: f32,
-    kokoro_model: &str,
-    kokoro_voices: &str,
     epoch: u64,
 ) -> Result<()> {
-    if super::playback::global().is_cancelled(epoch) {
+    let playback = super::playback::global();
+    if playback.is_cancelled(epoch) {
         return Ok(());
     }
+    let Some(text) = super::speakable::clean(text) else {
+        return Ok(());
+    };
     let _activity = super::SpeechActivity::begin(app)?;
-    if let Some(sapi_name) = voice.strip_prefix("sapi:") {
-        return speak_sapi(app, sapi_name, text, epoch).await;
-    }
-    if let Some(kokoro_id) = voice.strip_prefix("kokoro:") {
-        return super::kokoro::speak_kokoro(
-            app,
-            kokoro_model,
-            kokoro_voices,
-            kokoro_id,
-            text,
-            speed,
-            epoch,
-        )
-        .await;
-    }
-
-    let binary = resolve_binary(piper_binary)?;
-    let voice_path = resolve_voice(voice)?;
-    let out_file = super::temp_wav_path();
-    let _file = super::SpeechFile(out_file.clone());
-
-    let speed_str = format!("{:.3}", speed.clamp(0.3, 3.0));
-    let expr_str = format!("{:.3}", expressiveness.clamp(0.0, 1.0));
-
-    let mut command = Command::new(&binary);
-    command
-        .args([
-            "--model",
-            voice_path.to_str().unwrap_or(voice),
-            "--output_file",
-            out_file.to_str().unwrap(),
-            "--length-scale",
-            &speed_str,
-            "--noise-scale",
-            &expr_str,
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-
-    let synthesized = super::run_synthesis(command, Some(text.as_bytes()), epoch)?;
-    finish(app, &out_file, synthesized.is_some(), epoch)
+    tokio::task::spawn_blocking(move || {
+        if let Some(file) = voice.synthesize(&text, epoch)? {
+            super::play_wav(&file.0, epoch)?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| anyhow!("Speech stopped unexpectedly"))?
 }
 
-/// Plays the synthesized file unless speech was cancelled, then always cleans up and
-/// announces the end of speech.
-pub(crate) fn finish(
-    _app: &AppHandle,
-    out_file: &std::path::Path,
-    synthesized: bool,
-    epoch: u64,
-) -> Result<()> {
-    let result = if synthesized {
-        super::play_wav(out_file, epoch).map(|_| ())
-    } else {
-        Ok(())
-    };
-    let _ = std::fs::remove_file(out_file);
-    result
+pub(super) fn command(config: &VoiceConfig, out_file: &Path) -> Result<Command> {
+    let mut command = Command::new(resolve_binary(&config.piper_binary)?);
+    command
+        .arg("--model")
+        .arg(resolve_voice(&config.voice)?)
+        .arg("--output_file")
+        .arg(out_file)
+        .args(["--length-scale", &format!("{:.3}", config.speed)])
+        .args(["--noise-scale", &format!("{:.3}", config.expressiveness)])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(command)
 }
 
 /// Returns the names of all installed Windows SAPI voices.
@@ -89,16 +51,15 @@ pub(crate) fn finish(
 pub fn get_sapi_voices() -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
-        let output = Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Add-Type -AssemblyName System.Speech; \
+        let output = crate::process::hide_window(Command::new("powershell").args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Add-Type -AssemblyName System.Speech; \
                  $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
                  $s.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }",
-            ])
-            .output();
+        ]))
+        .output();
         match output {
             Ok(o) => String::from_utf8_lossy(&o.stdout)
                 .lines()
@@ -116,32 +77,37 @@ pub fn get_sapi_voices() -> Vec<String> {
 
 // ── SAPI speech ───────────────────────────────────────────────────────────────
 
+/// SAPI rates run from -10 (a third of normal speed) to 10 (three times).
+pub(super) fn sapi_rate(length_scale: f32) -> i32 {
+    (-10.0 * length_scale.ln() / 3f32.ln())
+        .round()
+        .clamp(-10.0, 10.0) as i32
+}
+
+/// The script is constant. Voice name and path arrive as environment values and
+/// the text as UTF-8 stdin, so none of them can be parsed as PowerShell.
 #[cfg(target_os = "windows")]
-async fn speak_sapi(app: &AppHandle, voice_name: &str, text: &str, epoch: u64) -> Result<()> {
-    let out_file = super::temp_wav_path();
-    let _file = super::SpeechFile(out_file.clone());
-
-    let safe_name = voice_name.replace('\'', "''");
-    let safe_text = text.replace('\'', "''");
-    let wav_path = out_file.to_str().unwrap_or("").to_string();
-
-    let script = format!(
-        "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Speech; \
-         $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-         $s.SelectVoice('{safe_name}'); \
-         $s.SetOutputToWaveFile('{wav_path}'); \
-         $s.Speak('{safe_text}'); \
-         $s.SetOutputToDefaultAudioDevice()"
-    );
-
+pub(super) fn sapi_command(voice: &str, length_scale: f32, out_file: &Path) -> Result<Command> {
+    const SCRIPT: &str = "$ErrorActionPreference = 'Stop'; \
+        Add-Type -AssemblyName System.Speech; \
+        $r = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8); \
+        $t = $r.ReadToEnd(); \
+        $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+        $s.SelectVoice($env:VP_VOICE); $s.Rate = [int]$env:VP_RATE; \
+        $s.SetOutputToWaveFile($env:VP_WAV); $s.Speak($t); $s.Dispose()";
     let mut command = Command::new("powershell");
-    command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
-    let synthesized = super::run_synthesis(command, None, epoch)?;
-    finish(app, &out_file, synthesized.is_some(), epoch)
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("VP_VOICE", voice)
+        .env("VP_RATE", sapi_rate(length_scale).to_string())
+        .env("VP_WAV", out_file)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    Ok(command)
 }
 
 #[cfg(not(target_os = "windows"))]
-async fn speak_sapi(_app: &AppHandle, _voice_name: &str, _text: &str, _epoch: u64) -> Result<()> {
+pub(super) fn sapi_command(_voice: &str, _length_scale: f32, _out_file: &Path) -> Result<Command> {
     Err(anyhow!("Windows SAPI TTS is only available on Windows"))
 }
 
@@ -185,21 +151,19 @@ fn voices_directory() -> PathBuf {
 }
 
 fn which(name: &str) -> Option<String> {
-    #[cfg(target_os = "windows")]
-    let cmd = format!("where {}", name);
-    #[cfg(not(target_os = "windows"))]
-    let cmd = format!("which {}", name);
-
-    let output = if cfg!(target_os = "windows") {
-        Command::new("cmd").args(["/C", &cmd]).output()
+    let finder = if cfg!(target_os = "windows") {
+        "where"
     } else {
-        Command::new("sh").args(["-c", &cmd]).output()
+        "which"
     };
-
-    output.ok().and_then(|o| {
-        String::from_utf8(o.stdout)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    })
+    let output = crate::process::hide_window(Command::new(finder).arg(name))
+        .output()
+        .ok()?;
+    // `where` lists every match, one per line.
+    String::from_utf8(output.stdout)
+        .ok()?
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
 }

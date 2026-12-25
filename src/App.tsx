@@ -15,7 +15,8 @@ import { AboutDialog } from "@/components/AboutDialog";
 import { HistoryPanel } from "@/components/HistoryPanel";
 import { Onboarding } from "@/components/Onboarding";
 import { useSettingsStore } from "@/store/settingsStore";
-import { useOllamaStore } from "@/store/ollamaStore";
+import { useReadinessStore } from "@/store/readinessStore";
+import { ToolApprovalCard } from "@/components/ToolApprovalCard";
 import {
   onSafetyShow,
   onContextUpdate,
@@ -35,7 +36,7 @@ export default function App() {
 
   const { settings, load: loadSettings, loaded } = useSettingsStore();
   useConversationSync(settings.selected_project_id);
-  const ollamaStatus = useOllamaStore((s) => s.status);
+  const providerReady = useReadinessStore((s) => s.status === "ready");
 
   const onboardingDone = settings.onboarding_done === "true";
 
@@ -76,15 +77,15 @@ export default function App() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
-  // Send greeting when Ollama connects (once per session)
+  // Send greeting when the chat provider is ready (once per session)
   const [greeted, setGreeted] = useState(false);
   useEffect(() => {
-    if (ollamaStatus === "connected" && onboardingDone && !greeted) {
+    if (providerReady && onboardingDone && !greeted) {
       setGreeted(true);
       // Conversation snapshots own processing state, including admission rejection.
       void getGreeting(settings.selected_project_id).catch(() => undefined);
     }
-  }, [ollamaStatus, onboardingDone, greeted, settings.selected_project_id]);
+  }, [providerReady, onboardingDone, greeted, settings.selected_project_id]);
 
   if (!loaded) {
     return (
@@ -118,7 +119,7 @@ export default function App() {
             type="button"
             onClick={() => ctx.sharing
               ? stopSharingContext().then(() => setCtx({ sharing: false }))
-              : startSharingContext().then(setCtx)
+              : startSharingContext(settings.selected_project_id).then(setCtx).catch(() => undefined)
             }
             style={{
               ...titleBtnStyle,
@@ -190,7 +191,8 @@ export default function App() {
         <VoiceVisualizer />
       </div>
 
-      <Composer disabled={ollamaStatus !== "connected"} />
+      <ToolApprovalCard projectId={settings.selected_project_id} />
+      <Composer disabled={!providerReady} />
 
       {/* Voice button */}
       <div
@@ -203,7 +205,7 @@ export default function App() {
         }}
       >
         <VoiceButton
-          disabled={ollamaStatus !== "connected"}
+          disabled={!providerReady}
           voiceReady={!!settings.whisper_binary}
           onNeedsSetup={() => setShowVoiceSetup(true)}
         />

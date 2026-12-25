@@ -14,7 +14,6 @@
 use anyhow::{anyhow, Result};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
 
 use super::anthropic::{self, AnthropicProvider};
 use super::client::ChatMessage;
@@ -27,7 +26,6 @@ use super::provider::{
 };
 use crate::conversation::controller::CancellationToken;
 use crate::db;
-use crate::domain::events::ProjectEvent;
 use crate::domain::provider::ProviderCapabilities;
 
 pub const KEY_ROUTING_PROFILE: &str = "provider.routing_profile";
@@ -100,13 +98,6 @@ impl ProviderSettings {
     pub fn config(&self, kind: ProviderKind) -> &ProviderConfig {
         self.configs
             .iter()
-            .find(|config| config.kind == kind)
-            .expect("every provider kind has a config")
-    }
-
-    fn config_mut(&mut self, kind: ProviderKind) -> &mut ProviderConfig {
-        self.configs
-            .iter_mut()
             .find(|config| config.kind == kind)
             .expect("every provider kind has a config")
     }
@@ -215,6 +206,53 @@ pub fn check_profile(profile: RoutingProfile, destination: &DataDestination) -> 
     Ok(())
 }
 
+/// Ollama runs `:cloud` / `-cloud` tags on ollama.com, so a loopback endpoint
+/// alone does not make them local.
+pub fn is_ollama_cloud_model(model: &str) -> bool {
+    let tag = model.trim().rsplit(':').next().unwrap_or_default();
+    let tag = tag.to_ascii_lowercase();
+    tag == "cloud" || tag.ends_with("-cloud")
+}
+
+fn check_ollama_model(profile: RoutingProfile, model: &str) -> Result<(), String> {
+    if profile == RoutingProfile::Local && is_ollama_cloud_model(model) {
+        return Err(format!(
+            "Private local mode blocked '{model}': Ollama runs this model on its cloud service. Choose a downloaded model, or Hybrid or Cloud in Settings."
+        ));
+    }
+    Ok(())
+}
+
+/// Admission proof for embeddings and summaries, which always use the Ollama
+/// endpoint. It can only be built by [`authorize_auxiliary`], so no private text
+/// reaches that endpoint before the routing profile has been checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuxiliaryRoute {
+    base_url: String,
+    profile: RoutingProfile,
+}
+
+impl AuxiliaryRoute {
+    pub fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base_url, path)
+    }
+
+    pub fn admit_model(&self, model: &str) -> Result<(), String> {
+        check_ollama_model(self.profile, model)
+    }
+}
+
+pub fn authorize_auxiliary(settings: &ProviderSettings) -> Result<AuxiliaryRoute, String> {
+    let kind = ProviderKind::Ollama;
+    let (base_url, destination) = parse_base_url(kind, &settings.config(kind).base_url)
+        .map_err(|e| format!("Ollama address is invalid: {e}"))?;
+    check_profile(settings.profile, &destination)?;
+    Ok(AuxiliaryRoute {
+        base_url,
+        profile: settings.profile,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedRoute {
     pub kind: ProviderKind,
@@ -239,6 +277,9 @@ pub fn resolve_route(settings: &ProviderSettings) -> Result<ResolvedRoute, Strin
     let model = config.model.trim();
     if model.is_empty() {
         return Err(format!("Choose a model for {} in Settings.", kind.label()));
+    }
+    if kind == ProviderKind::Ollama {
+        check_ollama_model(settings.profile, model)?;
     }
     let expected = credential_ref_for(kind, &destination);
     Ok(ResolvedRoute {
@@ -337,32 +378,16 @@ impl ChatProvider for ActiveProvider {
     }
 }
 
-/// Generate a reply through the configured provider. `endpoint`/`model` are
-/// the Ollama settings already read by the caller; remote providers use their
-/// own rows. Tokens are appended to the conversation and emitted as before.
+/// Generate text through a route resolved when the turn was admitted, so a
+/// settings change mid-turn cannot redirect it.
 pub async fn stream_chat(
-    app: &AppHandle,
-    endpoint: &str,
-    model: &str,
-    messages: Vec<ChatMessage>,
+    route: &ResolvedRoute,
+    messages: &[ChatMessage],
     cancellation: &CancellationToken,
-    project_id: &str,
-    turn_id: &str,
+    sink: &mut TokenSink<'_>,
 ) -> Result<StreamChatResult> {
-    let state = app.state::<crate::AppState>();
-    let route = {
-        let conn = state
-            .db
-            .lock()
-            .map_err(|_| anyhow!("Settings are unavailable"))?;
-        let mut settings = load_settings(&conn);
-        let ollama = settings.config_mut(ProviderKind::Ollama);
-        ollama.base_url = endpoint.into();
-        ollama.model = model.into();
-        resolve_route(&settings).map_err(|e| anyhow!(e))?
-    };
-    let key = load_api_key(&route, &SystemCredentialStore).map_err(|e| anyhow!(e))?;
-    let provider = ActiveProvider::build(route, key)?;
+    let key = load_api_key(route, &SystemCredentialStore).map_err(|e| anyhow!(e))?;
+    let provider = ActiveProvider::build(route.clone(), key)?;
     let destination = provider.destination();
     tracing::info!(
         provider = destination.provider.id(),
@@ -371,15 +396,7 @@ pub async fn stream_chat(
         locality = ?destination.locality,
         "chat generation route"
     );
-
-    let mut sink = |token: &str| {
-        state.conversation.append(turn_id, token);
-        let _ = app.emit("conversation:snapshot", state.conversation.snapshot());
-        let _ = app.emit("chat:token", ProjectEvent::new(project_id, token));
-    };
-    provider
-        .stream_chat(&messages, cancellation, &mut sink)
-        .await
+    provider.stream_chat(messages, cancellation, sink).await
 }
 
 // ── Settings view and mutations (used by commands/providers.rs) ─────────────
@@ -775,5 +792,110 @@ mod tests {
         // Replacing the key for the new host removes the old host's secret.
         set_provider_key(&conn, &store, "openai_compatible", "sk-second").unwrap();
         assert_eq!(store.references(), vec!["openai_compatible@evil.example"]);
+    }
+
+    use crate::llm::test_support::{serve_once, FakeResponse};
+
+    fn auxiliary(endpoint: &str, profile: &str) -> Result<AuxiliaryRoute, String> {
+        let conn = conn();
+        db::set_setting(&conn, "endpoint", endpoint).unwrap();
+        set_routing_profile(&conn, profile).unwrap();
+        authorize_auxiliary(&load_settings(&conn))
+    }
+
+    #[test]
+    fn private_mode_refuses_auxiliary_requests_to_other_machines() {
+        for endpoint in ["http://192.168.1.20:11434", "https://ollama.example"] {
+            assert!(auxiliary(endpoint, "local").is_err());
+            assert!(auxiliary(endpoint, "hybrid").is_ok());
+        }
+        assert!(auxiliary("http://user:pw@localhost:11434", "cloud").is_err());
+    }
+
+    #[test]
+    fn private_mode_refuses_ollama_cloud_models() {
+        assert!(is_ollama_cloud_model("gpt-oss:120b-cloud"));
+        assert!(is_ollama_cloud_model("kimi:cloud"));
+        assert!(!is_ollama_cloud_model("cloud-notes:7b"));
+        let conn = conn();
+        db::set_setting(&conn, "model", "gpt-oss:120b-cloud").unwrap();
+        assert!(resolve_route(&load_settings(&conn)).is_err());
+        set_routing_profile(&conn, "hybrid").unwrap();
+        assert!(resolve_route(&load_settings(&conn)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn cloud_model_is_refused_before_any_request() {
+        // Nothing listens here; a request attempt would be a transport error.
+        let route = auxiliary("http://127.0.0.1:9", "local").unwrap();
+        let error = crate::embed::embed_text(&route, "x:cloud", "secret")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Private local mode blocked"));
+    }
+
+    #[tokio::test]
+    async fn redirects_never_forward_private_text() {
+        for status in ["307 Temporary Redirect", "308 Permanent Redirect"] {
+            for stage in ["embed", "summary", "chat"] {
+                let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let location = format!("http://{}/stolen", target.local_addr().unwrap());
+                let mut response = FakeResponse::bytes(vec![]);
+                response.status = status;
+                response.location = Some(location);
+                let (base, server) = serve_once(response).await;
+                let route = auxiliary(&base, "local").unwrap();
+                let failed = match stage {
+                    "embed" => crate::embed::embed_text(&route, "m", "private words")
+                        .await
+                        .is_err(),
+                    "summary" => crate::summarize::summarize_session(
+                        &route,
+                        "m",
+                        &[("user".into(), "private words".into())],
+                    )
+                    .await
+                    .is_err(),
+                    _ => {
+                        let conn = conn();
+                        db::set_setting(&conn, "endpoint", &base).unwrap();
+                        let chat = resolve_route(&load_settings(&conn)).unwrap();
+                        let provider = ActiveProvider::build(chat, None).unwrap();
+                        let messages = [ChatMessage {
+                            role: "user".into(),
+                            content: "private words".into(),
+                        }];
+                        provider
+                            .stream_chat(&messages, &CancellationToken::default(), &mut |_| {})
+                            .await
+                            .is_err()
+                    }
+                };
+                assert!(failed, "{stage} followed or accepted a redirect");
+                assert!(server.await.unwrap().contains("private words"));
+                let contact =
+                    tokio::time::timeout(std::time::Duration::from_millis(150), target.accept())
+                        .await;
+                assert!(contact.is_err(), "{stage} contacted the redirect target");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn embedding_errors_do_not_echo_the_prompt() {
+        let mut response = FakeResponse::bytes(vec![
+            br#"{"error":"bad input: private words here"}"#.to_vec(),
+        ]);
+        response.status = "500 Internal Server Error";
+        let (base, _server) = serve_once(response).await;
+        let route = auxiliary(&base, "local").unwrap();
+        let error = crate::embed::embed_text(&route, "m", "private words here")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("500") && !error.contains("private words"),
+            "{error}"
+        );
     }
 }

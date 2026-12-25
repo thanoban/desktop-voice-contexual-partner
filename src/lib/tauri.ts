@@ -31,6 +31,12 @@ export interface Settings {
   custom_voices: string;
   kokoro_model: string;
   kokoro_voices: string;
+  silent_mode: string;
+  checkins_enabled: string;
+  checkin_interval_minutes: string;
+  quiet_hours_start: string;
+  quiet_hours_end: string;
+  checkins_paused_until: string;
 }
 
 export interface OllamaStatus {
@@ -43,6 +49,19 @@ export interface OllamaStatus {
 
 export const getOllamaStatus = (): Promise<OllamaStatus> =>
   invoke("get_ollama_status");
+
+export interface ChatReadiness {
+  ready: boolean;
+  provider: ProviderKind | null;
+  provider_label: string;
+  model: string;
+  host: string;
+  locality: "local" | "loopback_unverified" | "remote" | null;
+  message: string | null;
+}
+
+export const getChatReadiness = (): Promise<ChatReadiness> =>
+  invoke("get_chat_readiness");
 
 export const listModels = (): Promise<OllamaModel[]> =>
   invoke("list_models");
@@ -148,14 +167,14 @@ export interface ContextStatus {
 export const getWindowTitle = (): Promise<string | null> =>
   invoke("get_window_title");
 
-export const startSharingContext = (): Promise<ContextStatus> =>
-  invoke("start_sharing_context");
+export const startSharingContext = (projectId: string): Promise<ContextStatus> =>
+  invoke("start_sharing_context", { projectId });
 
 export const stopSharingContext = (): Promise<void> =>
   invoke("stop_sharing_context");
 
-export const setContextNote = (note: string): Promise<ContextStatus> =>
-  invoke("set_context_note", { note });
+export const setContextNote = (note: string, projectId: string): Promise<ContextStatus> =>
+  invoke("set_context_note", { note, projectId });
 
 // ── Event listeners ──────────────────────────────────────────────────────────
 
@@ -693,3 +712,12 @@ export const invokeMcpTool = (input: ToolCallRequest): Promise<ToolInvokeOutcome
 
 export const listActivityLedger = (limit?: number): Promise<ActivityEntry[]> =>
   invoke("list_activity_ledger", { limit });
+
+/** A consequential tool call proposed in chat, waiting for the user's decision. */
+export interface ToolApprovalPrompt {
+  approval: ToolApproval;
+  request: ToolCallRequest;
+}
+
+export const onToolApproval = (projectId: string, cb: (prompt: ToolApprovalPrompt) => void): Promise<UnlistenFn> =>
+  listenProject<ToolApprovalPrompt>("tool:approval", projectId, cb);

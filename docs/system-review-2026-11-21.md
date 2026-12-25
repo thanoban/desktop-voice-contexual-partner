@@ -1,5 +1,7 @@
 # VoicePartner system review and remaining work
 
+> Superseded by the [2026-12-26 update](system-review-2026-12-26.md) for the state of R01–R12.
+
 Reviewed: **2026-11-21 (Asia/Colombo)**. Source baseline: `61e483f` on `main`.
 
 ## Verdict and scope

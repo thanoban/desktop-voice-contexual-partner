@@ -1,8 +1,11 @@
 use anyhow::{anyhow, Result};
+use std::path::Path;
 use std::process::Command;
-use tauri::AppHandle;
+
+use super::VoiceConfig;
 
 // Inline Python script executed via `python -c`. Uses only stdlib + kokoro_onnx + numpy.
+// The text to speak is read from stdin.
 const KOKORO_SCRIPT: &str = r#"
 import sys, wave
 try:
@@ -12,7 +15,7 @@ except ImportError:
     sys.exit(1)
 import numpy as np
 model_path, voices_path, voice, speed, out_path = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
-text = " ".join(sys.argv[6:])
+text = sys.stdin.buffer.read().decode("utf-8")
 kok = Kokoro(model_path, voices_path)
 samples, sr = kok.create(text, voice=voice, speed=speed, lang="en-us")
 samples_i16 = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
@@ -20,80 +23,43 @@ with wave.open(out_path, "wb") as wf:
     wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(int(sr)); wf.writeframes(samples_i16.tobytes())
 "#;
 
-/// Speak `text` using Kokoro TTS via a Python subprocess.
 /// Requires `python` on PATH and `pip install kokoro-onnx`.
-pub async fn speak_kokoro(
-    app: &AppHandle,
-    model_path: &str,
-    voices_path: &str,
-    voice_name: &str,
-    text: &str,
-    speed: f32,
-    epoch: u64,
-) -> Result<()> {
-    if model_path.is_empty() || voices_path.is_empty() {
+pub(super) fn command(config: &VoiceConfig, voice: &str, out_file: &Path) -> Result<Command> {
+    if config.kokoro_model.is_empty() || config.kokoro_voices.is_empty() {
         return Err(anyhow!(
             "Kokoro model not configured. Download kokoro-v1.0.onnx and voices.bin \
              in Settings › Voice › Kokoro."
         ));
     }
-
-    let out_file = super::temp_wav_path();
-    let _file = super::SpeechFile(out_file.clone());
-    let speed_str = format!("{:.2}", speed.clamp(0.5, 2.0));
-
-    // Split text into words as separate argv entries to avoid shell quoting issues
-    let words: Vec<&str> = text.split_whitespace().collect();
-
-    let mut args = vec![
-        "-c",
-        KOKORO_SCRIPT,
-        model_path,
-        voices_path,
-        voice_name,
-        &speed_str,
-        out_file.to_str().unwrap_or(""),
-    ];
-    args.extend_from_slice(&words);
-
     let mut command = Command::new("python");
-    command.args(&args);
-    let status = super::run_synthesis(command, None, epoch).map_err(|e| {
-        anyhow!(
-            "Failed to launch Python for Kokoro TTS: {}.              Make sure Python is installed and on PATH.",
-            e
-        )
-    })?;
-
-    if let Some(status) = &status {
-        if !status.success() {
-            let _ = std::fs::remove_file(&out_file);
-            return Err(anyhow!(
-                "Kokoro TTS failed. Ensure kokoro-onnx is installed: pip install kokoro-onnx"
-            ));
-        }
-    }
-    super::piper::finish(app, &out_file, status.is_some(), epoch)
+    command
+        .args(["-c", KOKORO_SCRIPT])
+        .args([&config.kokoro_model, &config.kokoro_voices])
+        .arg(voice)
+        // Kokoro's speed is a rate; ours is a length scale.
+        .arg(format!("{:.2}", 1.0 / config.speed))
+        .arg(out_file);
+    Ok(command)
 }
 
 /// Check whether Python and kokoro_onnx are available on this system.
 /// Returns `(python_ok, kokoro_ok)`.
 pub fn check_kokoro_available() -> (bool, bool) {
-    let python_ok = Command::new("python")
-        .args(["-c", "import sys; sys.exit(0)"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let python_ok =
+        crate::process::hide_window(Command::new("python").args(["-c", "import sys; sys.exit(0)"]))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
 
     if !python_ok {
         return (false, false);
     }
 
-    let kokoro_ok = Command::new("python")
-        .args(["-c", "import kokoro_onnx"])
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    let kokoro_ok =
+        crate::process::hide_window(Command::new("python").args(["-c", "import kokoro_onnx"]))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
 
     (python_ok, kokoro_ok)
 }

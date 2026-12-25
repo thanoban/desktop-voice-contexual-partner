@@ -1,8 +1,15 @@
+use crate::conversation::generate::Generation;
+use crate::conversation::tools;
 use crate::db;
 use crate::domain::events::ProjectEvent;
 use crate::llm::client::ChatMessage;
+use crate::llm::provider::ProviderKind;
+use crate::llm::router::{self, AuxiliaryRoute, ResolvedRoute, RoutingProfile};
+use crate::mcp::registry::McpRegistry;
 use crate::memory;
 use crate::safety;
+use crate::tts::stream::SpeechStream;
+use crate::tts::VoiceConfig;
 use crate::AppState;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -135,9 +142,69 @@ fn personality_prompt(preset: &str, name: &str, partner_mode: &str) -> String {
     )
 }
 
+/// Everything a reply needs, read once when the turn is admitted.
+struct ReplySettings {
+    route: ResolvedRoute,
+    /// Absent when the profile does not admit the Ollama endpoint; recall then
+    /// stays lexical and no summary is made.
+    auxiliary: Option<AuxiliaryRoute>,
+    profile: RoutingProfile,
+    /// Ollama model for background summaries.
+    memory_model: String,
+    embedding_model: String,
+    system_prompt: String,
+    voice: Option<VoiceConfig>,
+}
+
+impl ReplySettings {
+    /// Fails before anything is saved or sent if the chat route is not allowed.
+    fn load(conn: &rusqlite::Connection) -> Result<Self, String> {
+        let get = |key: &str, fallback: &str| {
+            db::get_setting(conn, key).unwrap_or_else(|| fallback.to_string())
+        };
+        let providers = router::load_settings(conn);
+        let custom = get("custom_system_prompt", "");
+        Ok(Self {
+            route: router::resolve_route(&providers)?,
+            auxiliary: router::authorize_auxiliary(&providers).ok(),
+            profile: providers.profile,
+            memory_model: providers.config(ProviderKind::Ollama).model.clone(),
+            embedding_model: get("embedding_model", crate::embed::DEFAULT_MODEL),
+            // A custom prompt replaces the personality presets.
+            system_prompt: if custom.trim().is_empty() {
+                personality_prompt(
+                    &get("personality", "gentle"),
+                    &get("companion_name", "Amy"),
+                    &get("partner_mode", "company"),
+                )
+            } else {
+                custom.trim().to_string()
+            },
+            voice: VoiceConfig::for_replies(conn),
+        })
+    }
+}
+
+/// Record a failed generation for every window.
+fn report_failure(state: &AppState, app: &AppHandle, project_id: &str, error: String) -> String {
+    state.conversation.fail(error.clone());
+    let _ = app.emit("conversation:snapshot", state.conversation.snapshot());
+    let _ = app.emit("chat:error", ProjectEvent::new(project_id, error.clone()));
+    error
+}
+
+fn save_partial(state: &AppState, session_id: &str, content: &str) -> Result<(), String> {
+    if content.is_empty() {
+        return Ok(());
+    }
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    db::save_turn(&conn, session_id, "assistant", content).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn send_message(
     state: State<'_, AppState>,
+    registry: State<'_, McpRegistry>,
     app: AppHandle,
     content: String,
     project_id: String,
@@ -148,64 +215,27 @@ pub async fn send_message(
 
     // Check distress before anything else
     let distress = safety::check(&content);
+    let connected = registry.connected_ids().await;
 
     // DB work — all sync, no .await held
-    let (
-        session_id,
-        write_guard,
-        model,
-        endpoint,
-        personality,
-        partner_mode,
-        name,
-        piper_binary,
-        piper_voice,
-        voice_speed,
-        voice_expressiveness,
-        embedding_model,
-        custom_system_prompt,
-        kokoro_model,
-        kokoro_voices,
-    ) = {
+    let (session_id, write_guard, settings, offers) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         db::require_selected_project(&conn, &project_id)?;
+        let settings = ReplySettings::load(&conn)?;
+        let offers = tools::offers(
+            &conn,
+            &connected,
+            &project_id,
+            settings.profile,
+            crate::domain::now_ms(),
+        )
+        .map_err(|e| e.to_string())?;
         let sid = db::ensure_session(&conn).map_err(|e| e.to_string())?;
         let write_guard = memory::summary_guard(&conn, &project_id).map_err(|e| e.to_string())?;
         db::save_turn(&conn, &sid, "user", &content).map_err(|e| e.to_string())?;
-        let model = db::get_setting(&conn, "model").unwrap_or_else(|| "llama3.2:8b".into());
-        let endpoint =
-            db::get_setting(&conn, "endpoint").unwrap_or_else(|| "http://localhost:11434".into());
-        let persona = db::get_setting(&conn, "personality").unwrap_or_else(|| "gentle".into());
-        let mode = db::get_setting(&conn, "partner_mode").unwrap_or_else(|| "company".into());
-        let name = db::get_setting(&conn, "companion_name").unwrap_or_else(|| "Amy".into());
-        let piper = db::get_setting(&conn, "piper_binary").unwrap_or_default();
-        let voice =
-            db::get_setting(&conn, "piper_voice").unwrap_or_else(|| "en_US-amy-medium".into());
-        let speed = db::get_setting(&conn, "voice_speed").unwrap_or_else(|| "1.0".into());
-        let expr = db::get_setting(&conn, "voice_expressiveness").unwrap_or_else(|| "0.667".into());
-        let emb_mdl =
-            db::get_setting(&conn, "embedding_model").unwrap_or_else(|| "nomic-embed-text".into());
-        let custom_sys = db::get_setting(&conn, "custom_system_prompt").unwrap_or_default();
-        let kok_model = db::get_setting(&conn, "kokoro_model").unwrap_or_default();
-        let kok_voices = db::get_setting(&conn, "kokoro_voices").unwrap_or_default();
-        (
-            sid,
-            write_guard,
-            model,
-            endpoint,
-            persona,
-            mode,
-            name,
-            piper,
-            voice,
-            speed,
-            expr,
-            emb_mdl,
-            custom_sys,
-            kok_model,
-            kok_voices,
-        )
+        (sid, write_guard, settings, offers)
     }; // MutexGuard dropped here
+    let embedding_model = settings.embedding_model.clone();
     publish_transcript(&state, &app, &project_id, &session_id, true)?;
 
     // Build recent context
@@ -215,12 +245,15 @@ pub async fn send_message(
     };
 
     // Memory recall: embed user message, find relevant past memories (best-effort)
-    let query_emb: Option<Vec<f32>> = if !embedding_model.is_empty() {
-        crate::embed::embed_text(&endpoint, &embedding_model, &content)
-            .await
-            .ok()
-    } else {
-        None
+    let query_emb: Option<Vec<f32>> = match &settings.auxiliary {
+        Some(route) if !embedding_model.is_empty() => tokio::select! {
+            embedding = crate::embed::embed_text(route, &embedding_model, &content) => embedding.ok(),
+            () = cancellation.cancelled() => {
+                let _ = app.emit("chat:cancelled", ProjectEvent::new(&project_id, turn.id()));
+                return publish_transcript(&state, &app, &project_id, &session_id, false);
+            }
+        },
+        _ => None,
     };
 
     // Hybrid lexical + vector recall within the admitted project, with
@@ -280,12 +313,11 @@ pub async fn send_message(
         }
     }; // MutexGuard dropped
 
-    // Custom system prompt overrides personality presets when non-empty
-    let mut system_prompt = if custom_system_prompt.trim().is_empty() {
-        personality_prompt(&personality, &name, &partner_mode)
-    } else {
-        custom_system_prompt.trim().to_string()
-    };
+    let mut system_prompt = settings.system_prompt.clone();
+    if let Some(tools) = tools::instructions(&offers) {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&tools);
+    }
 
     if let Some(ref mem) = memory_block {
         system_prompt.push_str("\n\n");
@@ -307,55 +339,37 @@ pub async fn send_message(
         });
     }
 
-    // Stream from Ollama
-    let generation_timer = crate::telemetry::timing::StageTimer::start("generation");
-    let stream_result = crate::llm::client::stream_chat(
-        &app,
-        &endpoint,
-        &model,
-        messages,
-        &cancellation,
-        &project_id,
-        turn.id(),
-    )
-    .await;
-    let timing = generation_timer.finish();
-    tracing::info!(
-        stage = timing.stage.as_str(),
-        duration_ms = timing.duration_ms,
-        outcome = if stream_result.is_err() {
-            "failed"
-        } else if stream_result.as_ref().is_ok_and(|result| result.cancelled) {
-            "cancelled"
-        } else {
-            "completed"
-        },
-        "voice stage elapsed"
-    );
-    let stream_result = stream_result.map_err(|e| {
-        state.conversation.fail(e.to_string());
-        let _ = app.emit("conversation:snapshot", state.conversation.snapshot());
-        let _ = app.emit("chat:error", ProjectEvent::new(&project_id, e.to_string()));
-        e.to_string()
-    })?;
-
-    if stream_result.cancelled {
-        if !stream_result.content.is_empty() {
-            let conn = state.db.lock().map_err(|e| e.to_string())?;
-            db::save_turn(&conn, &session_id, "assistant", &stream_result.content)
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = app.emit("chat:cancelled", ProjectEvent::new(&project_id, turn.id()));
-        publish_transcript(&state, &app, &project_id, &session_id, false)?;
-        return Ok(());
+    let mut speech = settings
+        .voice
+        .clone()
+        .map(|voice| SpeechStream::start(app.clone(), voice, speech_epoch));
+    let reply = Generation {
+        app: &app,
+        route: &settings.route,
+        cancellation: &cancellation,
+        project_id: &project_id,
+        turn_id: turn.id(),
+        offers: &offers,
     }
-    let full_response = stream_result.content;
+    .run(messages, &mut speech)
+    .await
+    .map_err(|e| report_failure(&state, &app, &project_id, e.to_string()))?;
+
+    if reply.cancelled {
+        save_partial(&state, &session_id, &reply.content)?;
+        let _ = app.emit("chat:cancelled", ProjectEvent::new(&project_id, turn.id()));
+        return publish_transcript(&state, &app, &project_id, &session_id, false);
+    }
+    let full_response = reply.content;
 
     // Append safety suffix if needed
     let final_response = if let Some(suffix) = safety::companion_suffix(distress) {
+        if let Some(speech) = &mut speech {
+            speech.push(suffix);
+        }
         format!("{}{}", full_response, suffix)
     } else {
-        full_response.clone()
+        full_response
     };
 
     // Save assistant turn
@@ -374,10 +388,9 @@ pub async fn send_message(
     }
 
     // Background: summarize + embed + store memory every 4 turns (4, 8, 12, ...)
-    {
+    if let Some(admitted) = settings.auxiliary.clone() {
         let app_bg = app.clone();
-        let ep_bg = endpoint.clone();
-        let m_bg = model.clone();
+        let m_bg = settings.memory_model.clone();
         let em_bg = embedding_model.clone();
         let sid_bg = session_id.clone();
         tokio::spawn(async move {
@@ -400,13 +413,27 @@ pub async fn send_message(
                 return;
             }
 
+            // The profile may have changed since the turn was admitted.
+            let still_admitted = || {
+                let state = app_bg.state::<AppState>();
+                let current = state.db.lock().ok().and_then(|conn| {
+                    router::authorize_auxiliary(&router::load_settings(&conn)).ok()
+                });
+                current.as_ref() == Some(&admitted)
+            };
+            if !still_admitted() {
+                return;
+            }
             let summary =
-                match crate::summarize::summarize_session(&ep_bg, &m_bg, &recent_turns).await {
+                match crate::summarize::summarize_session(&admitted, &m_bg, &recent_turns).await {
                     Ok(s) => s,
                     Err(_) => return,
                 };
 
-            let embedding = match crate::embed::embed_text(&ep_bg, &em_bg, &summary).await {
+            if !still_admitted() {
+                return;
+            }
+            let embedding = match crate::embed::embed_text(&admitted, &em_bg, &summary).await {
                 Ok(e) => e,
                 Err(_) => return,
             };
@@ -421,32 +448,9 @@ pub async fn send_message(
         });
     }
 
-    // Speak TTS — fires for piper, sapi:, or kokoro: voices (best-effort, non-fatal)
-    if !piper_voice.is_empty() {
-        let speed = voice_speed.parse::<f32>().unwrap_or(1.0);
-        let expr = voice_expressiveness.parse::<f32>().unwrap_or(0.667);
-        let app_clone = app.clone();
-        let voice_clone = piper_voice.clone();
-        let binary_clone = piper_binary.clone();
-        let text_clone = final_response.clone();
-        let kok_m = kokoro_model.clone();
-        let kok_v = kokoro_voices.clone();
-        tokio::spawn(async move {
-            // Keep the workspace boundary closed until speech finishes or cancellation returns.
-            let _scope_lease = turn;
-            let _ = crate::tts::piper::speak_at_epoch(
-                &app_clone,
-                &binary_clone,
-                &voice_clone,
-                &text_clone,
-                speed,
-                expr,
-                &kok_m,
-                &kok_v,
-                speech_epoch,
-            )
-            .await;
-        });
+    // Speech began with the first phrase; the turn stays open until it ends.
+    if let Some(speech) = speech {
+        speech.finish(turn);
     }
 
     Ok(())
@@ -462,140 +466,60 @@ pub async fn get_greeting(
     let turn = state.conversation.begin()?.with_events(app.clone());
     let cancellation = turn.cancellation();
 
-    let (
-        session_id,
-        model,
-        endpoint,
-        personality,
-        partner_mode,
-        name,
-        piper_binary,
-        piper_voice,
-        voice_speed,
-        voice_expressiveness,
-        kokoro_model,
-        kokoro_voices,
-    ) = {
+    let (session_id, settings, started) = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         db::require_selected_project(&conn, &project_id)?;
         let sid = db::ensure_session(&conn).map_err(|e| e.to_string())?;
-        let model = db::get_setting(&conn, "model").unwrap_or_else(|| "llama3.2:8b".into());
-        let endpoint =
-            db::get_setting(&conn, "endpoint").unwrap_or_else(|| "http://localhost:11434".into());
-        let persona = db::get_setting(&conn, "personality").unwrap_or_else(|| "gentle".into());
-        let mode = db::get_setting(&conn, "partner_mode").unwrap_or_else(|| "company".into());
-        let name = db::get_setting(&conn, "companion_name").unwrap_or_else(|| "Amy".into());
-        let piper = db::get_setting(&conn, "piper_binary").unwrap_or_default();
-        let voice =
-            db::get_setting(&conn, "piper_voice").unwrap_or_else(|| "en_US-amy-medium".into());
-        let speed = db::get_setting(&conn, "voice_speed").unwrap_or_else(|| "1.0".into());
-        let expr = db::get_setting(&conn, "voice_expressiveness").unwrap_or_else(|| "0.667".into());
-        let kok_m = db::get_setting(&conn, "kokoro_model").unwrap_or_default();
-        let kok_v = db::get_setting(&conn, "kokoro_voices").unwrap_or_default();
-        (
-            sid, model, endpoint, persona, mode, name, piper, voice, speed, expr, kok_m, kok_v,
-        )
-    };
-
-    let turns_today = {
-        let conn = state.db.lock().map_err(|e| e.to_string())?;
-        db::get_recent_turns(&conn, &session_id, 1)
+        let started = !db::get_recent_turns(&conn, &sid, 1).is_empty();
+        (sid, ReplySettings::load(&conn), started)
     };
     // Reopening the main window must hydrate the existing session rather than greet again.
-    if !turns_today.is_empty() {
-        publish_transcript(&state, &app, &project_id, &session_id, false)?;
-        return Ok(());
+    if started {
+        return publish_transcript(&state, &app, &project_id, &session_id, false);
     }
+    let settings = settings?;
     publish_transcript(&state, &app, &project_id, &session_id, true)?;
-
-    let greeting_instruction =
-        "Send a brief, warm greeting to the user — just one or two sentences. \
-         Be natural, not overly cheerful. Don't ask multiple questions at once.";
 
     let messages = vec![
         ChatMessage {
             role: "system".into(),
-            content: personality_prompt(&personality, &name, &partner_mode),
+            content: settings.system_prompt.clone(),
         },
         ChatMessage {
             role: "user".into(),
-            content: greeting_instruction.into(),
+            content: "Send a brief, warm greeting to the user — just one or two sentences. \
+                      Be natural, not overly cheerful. Don't ask multiple questions at once."
+                .into(),
         },
     ];
 
-    let generation_timer = crate::telemetry::timing::StageTimer::start("generation");
-    let stream_result = crate::llm::client::stream_chat(
-        &app,
-        &endpoint,
-        &model,
-        messages,
-        &cancellation,
-        &project_id,
-        turn.id(),
-    )
-    .await;
-    let timing = generation_timer.finish();
-    tracing::info!(
-        stage = timing.stage.as_str(),
-        duration_ms = timing.duration_ms,
-        outcome = if stream_result.is_err() {
-            "failed"
-        } else if stream_result.as_ref().is_ok_and(|result| result.cancelled) {
-            "cancelled"
-        } else {
-            "completed"
-        },
-        "voice stage elapsed"
-    );
-    let stream_result = stream_result.map_err(|e| {
-        state.conversation.fail(e.to_string());
-        let _ = app.emit("conversation:snapshot", state.conversation.snapshot());
-        let _ = app.emit("chat:error", ProjectEvent::new(&project_id, e.to_string()));
-        e.to_string()
-    })?;
-
-    if stream_result.cancelled {
-        if !stream_result.content.is_empty() {
-            let conn = state.db.lock().map_err(|e| e.to_string())?;
-            db::save_turn(&conn, &session_id, "assistant", &stream_result.content)
-                .map_err(|e| e.to_string())?;
-        }
-        publish_transcript(&state, &app, &project_id, &session_id, false)?;
-        let _ = app.emit("chat:cancelled", ProjectEvent::new(&project_id, turn.id()));
-        return Ok(());
+    let mut speech = settings
+        .voice
+        .clone()
+        .map(|voice| SpeechStream::start(app.clone(), voice, speech_epoch));
+    let reply = Generation {
+        app: &app,
+        route: &settings.route,
+        cancellation: &cancellation,
+        project_id: &project_id,
+        turn_id: turn.id(),
+        offers: &[],
     }
-    let full_response = stream_result.content;
+    .run(messages, &mut speech)
+    .await
+    .map_err(|e| report_failure(&state, &app, &project_id, e.to_string()))?;
 
-    {
-        let conn = state.db.lock().map_err(|e| e.to_string())?;
-        db::save_turn(&conn, &session_id, "assistant", &full_response)
-            .map_err(|e| e.to_string())?;
-    }
-
-    let _ = app.emit("chat:done", ProjectEvent::new(&project_id, ()));
+    save_partial(&state, &session_id, &reply.content)?;
+    let event = if reply.cancelled {
+        "chat:cancelled"
+    } else {
+        "chat:done"
+    };
+    let _ = app.emit(event, ProjectEvent::new(&project_id, turn.id()));
     publish_transcript(&state, &app, &project_id, &session_id, false)?;
-
-    if !piper_voice.is_empty() {
-        let speed = voice_speed.parse::<f32>().unwrap_or(1.0);
-        let expr = voice_expressiveness.parse::<f32>().unwrap_or(0.667);
-        let app_clone = app.clone();
-        tokio::spawn(async move {
-            let _scope_lease = turn;
-            let _ = crate::tts::piper::speak_at_epoch(
-                &app_clone,
-                &piper_binary,
-                &piper_voice,
-                &full_response,
-                speed,
-                expr,
-                &kokoro_model,
-                &kokoro_voices,
-                speech_epoch,
-            )
-            .await;
-        });
+    if let (false, Some(speech)) = (reply.cancelled, speech) {
+        speech.finish(turn);
     }
-
     Ok(())
 }
 
@@ -669,34 +593,16 @@ pub async fn speak_text(
 ) -> Result<(), String> {
     let speech_epoch = crate::tts::playback::global().epoch();
     let _turn = state.conversation.begin()?.with_events(app.clone());
-    let (piper_binary, speed, expr, kokoro_model, kokoro_voices) = {
+    let config = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
-        let binary = db::get_setting(&conn, "piper_binary").unwrap_or_default();
-        let s = db::get_setting(&conn, "voice_speed").unwrap_or_else(|| "1.0".into());
-        let e = db::get_setting(&conn, "voice_expressiveness").unwrap_or_else(|| "0.667".into());
-        let km = db::get_setting(&conn, "kokoro_model").unwrap_or_default();
-        let kv = db::get_setting(&conn, "kokoro_voices").unwrap_or_default();
-        (
-            binary,
-            s.parse::<f32>().unwrap_or(1.0),
-            e.parse::<f32>().unwrap_or(0.667),
-            km,
-            kv,
-        )
+        VoiceConfig {
+            voice,
+            ..VoiceConfig::load(&conn)
+        }
     };
-    crate::tts::piper::speak_at_epoch(
-        &app,
-        &piper_binary,
-        &voice,
-        &text,
-        speed,
-        expr,
-        &kokoro_model,
-        &kokoro_voices,
-        speech_epoch,
-    )
-    .await
-    .map_err(|e| e.to_string())
+    crate::tts::piper::speak_at_epoch(&app, config, &text, speech_epoch)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

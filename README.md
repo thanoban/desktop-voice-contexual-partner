@@ -2,7 +2,7 @@
 
 VoicePartner is planned as a local-first personal voice partner for people who work at a PC. It combines warm conversation, continuity, quiet company, and useful work assistance. Optional MCP, OpenClaw, n8n, Zapier, editor, browser, and Windows integrations extend what it can do.
 
-This checkout contains the companion, reliability groundwork, schema v9 retrieval/retention, and text-provider adapters for Ollama, OpenAI-compatible services and Anthropic. Automation integrations remain planned in main. The [2026-11-21 system review](docs/system-review-2026-11-21.md) records current capabilities, privacy and usability blockers, verification limits, and the remaining delivery sequence. The project is not ready for public beta.
+This checkout contains the companion, project-scoped retrieval and retention, text-provider adapters for Ollama, OpenAI-compatible services and Anthropic, and an MCP client with grants, approvals and an activity ledger (schema v10). The [2026-12-26 review](docs/system-review-2026-12-26.md) records current capabilities, privacy and usability blockers, verification limits, and the remaining delivery sequence. The project is not ready for public beta.
 
 Start with [PLAN.md](PLAN.md), then read [ARCHITECTURE.md](ARCHITECTURE.md), [docs/project-structure.md](docs/project-structure.md), [docs/integrations.md](docs/integrations.md), and [ROADMAP.md](ROADMAP.md). Historical documents and prior local notes are preserved under [docs/archive](docs/archive/README.md).
 

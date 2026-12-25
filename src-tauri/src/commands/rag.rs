@@ -1,3 +1,4 @@
+use crate::llm::router;
 use crate::memory::{self, DocumentInfo};
 use crate::AppState;
 use serde::Serialize;
@@ -50,13 +51,14 @@ pub async fn ingest_document(
     path: String,
     project_id: String,
 ) -> Result<String, String> {
-    let (project_id, endpoint) = {
+    let (project_id, route) = {
         let conn = state.db.lock().map_err(|error| error.to_string())?;
         crate::db::require_selected_project(&conn, &project_id)?;
         (
             crate::db::selected_project_id(&conn),
-            crate::db::get_setting(&conn, "endpoint")
-                .unwrap_or_else(|| "http://localhost:11434".into()),
+            // Refuse before reading the file if its text could not be embedded
+            // under the current privacy profile.
+            router::authorize_auxiliary(&router::load_settings(&conn))?,
         )
     };
     let path_buf = PathBuf::from(&path);
@@ -128,7 +130,17 @@ pub async fn ingest_document(
 
         let mut stored = 0usize;
         for (i, chunk) in chunks.iter().enumerate() {
-            let emb = match crate::embed::embed_text(&endpoint, &embedding_model, chunk).await {
+            // Long imports re-check the profile, so switching to private mode
+            // stops the remaining text from leaving.
+            let current =
+                state.db.lock().ok().and_then(|conn| {
+                    router::authorize_auxiliary(&router::load_settings(&conn)).ok()
+                });
+            if current.as_ref() != Some(&route) {
+                fail("Import stopped because the AI provider settings changed".into());
+                return;
+            }
+            let emb = match crate::embed::embed_text(&route, &embedding_model, chunk).await {
                 Ok(e) => e,
                 Err(e) => {
                     fail(format!(

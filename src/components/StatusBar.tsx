@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
-import { useOllamaStore } from "@/store/ollamaStore";
+import { useReadinessStore } from "@/store/readinessStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { onContextUpdate, stopSharingContext, type ContextStatus } from "@/lib/tauri";
 
 export function StatusBar() {
-  const { status, error, startPolling } = useOllamaStore();
-  const model = useSettingsStore((s) => s.settings.model);
+  const { status, info, message, startPolling } = useReadinessStore();
   const window_context_auto = useSettingsStore((s) => s.settings.window_context_auto);
   const [ctx, setCtx] = useState<ContextStatus>({ sharing: false });
 
@@ -26,18 +25,14 @@ export function StatusBar() {
   }, []);
 
   const dot: Record<string, string> = {
-    connected:    "var(--success)",
-    connecting:   "var(--warning)",
-    disconnected: "var(--error)",
-    error:        "var(--error)",
+    ready:       "var(--success)",
+    checking:    "var(--warning)",
+    unavailable: "var(--error)",
   };
 
-  const label: Record<string, string> = {
-    connected:    "Connected",
-    connecting:   "Connecting…",
-    disconnected: "Ollama not running",
-    error:        error ?? "Error",
-  };
+  // Always show where the next message will be processed.
+  const place = info?.locality === "local" ? "on this PC" : info?.host ? `sent to ${info.host}` : "";
+  const label = status === "ready" && info ? `${info.provider_label} · ${place}` : message;
 
   return (
     <div
@@ -55,8 +50,8 @@ export function StatusBar() {
         gap: "12px",
       }}
     >
-      {/* Left: Ollama status */}
-      <div style={{ display: "flex", alignItems: "center", gap: "6px", flex: 1 }}>
+      {/* Left: provider and data destination */}
+      <div style={{ display: "flex", alignItems: "center", gap: "6px", flex: 1, minWidth: 0 }} title={label}>
         <span
           style={{
             width: "6px",
@@ -67,9 +62,9 @@ export function StatusBar() {
             flexShrink: 0,
           }}
         />
-        <span>{label[status]}</span>
-        {status === "connected" && (
-          <span style={{ opacity: 0.6, marginLeft: "4px" }}>{model}</span>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+        {status === "ready" && (
+          <span style={{ opacity: 0.6, marginLeft: "4px" }}>{info?.model}</span>
         )}
       </div>
 

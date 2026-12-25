@@ -50,7 +50,7 @@
         "prerequisites": { "type": "array", "items": { "type": "string" } },
         "install_path": {
           "type": ["string", "null"],
-          "not": { "pattern": "(^[/\\\\]|\\.\\.|:)" }
+          "not": { "type": "string", "pattern": "(^[/\\\\]|\\.\\.|:)" }
         },
         "archive": {
           "oneOf": [

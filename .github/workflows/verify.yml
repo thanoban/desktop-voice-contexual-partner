@@ -23,13 +23,15 @@ jobs:
           components: clippy,rustfmt
       - name: Install frontend dependencies
         run: npm ci
+      - name: Check dependency advisories
+        run: npm audit --audit-level=high
       - name: Validate contracts
         shell: powershell
         run: ./scripts/verify-contracts.ps1
       - name: Build frontend
         run: npm run build
-      - name: Test conversation snapshot ordering
-        run: node --test scripts/test-conversation-snapshot.mjs scripts/test-voice-interaction.mjs
+      - name: Test contracts and conversation behaviour
+        run: npm test
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - name: Run Rust lints

@@ -1,6 +1,5 @@
-//! Ollama `/api/chat` NDJSON streaming adapter. Behaviour (request body,
-//! timeout, error text, terminal-frame requirement) is unchanged from the
-//! original single-provider client.
+//! Ollama `/api/chat` NDJSON streaming adapter. A terminal frame is required;
+//! error details are bounded and never repeat message content.
 
 use anyhow::{anyhow, Result};
 use futures_util::StreamExt;
@@ -8,7 +7,8 @@ use serde::Deserialize;
 
 use super::client::ChatMessage;
 use super::provider::{
-    text_capabilities, ChatProvider, DataDestination, ProviderKind, StreamChatResult, TokenSink,
+    bounded, error_from_response, redact_transport_error, text_capabilities, withhold_echo,
+    ChatProvider, DataDestination, ProviderKind, StreamChatResult, TokenSink,
 };
 use crate::conversation::controller::CancellationToken;
 use crate::domain::provider::ProviderCapabilities;
@@ -60,6 +60,12 @@ impl ChatProvider for OllamaProvider {
             }
         });
 
+        let sent = messages
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
         let request = self
             .client
             .post(&url)
@@ -70,13 +76,11 @@ impl ChatProvider for OllamaProvider {
             _ = cancellation.cancelled() => {
                 return Ok(StreamChatResult::cancelled(String::new()));
             }
-            response = request => response.map_err(|e| anyhow!("Ollama request failed: {}", e))?,
+            response = request => response.map_err(|e| redact_transport_error("Ollama", e))?,
         };
 
         if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(anyhow!("Ollama error {}: {}", status, body));
+            return Err(error_from_response("Ollama", response, None, &sent).await);
         }
 
         let mut full_content = String::new();
@@ -94,7 +98,7 @@ impl ChatProvider for OllamaProvider {
             let Some(chunk) = next else { break };
             let bytes = chunk.map_err(|e| anyhow!("Stream error: {}", e))?;
             for chunk in decoder.push(&bytes)? {
-                terminal = consume_chunk(chunk, &mut full_content, sink)?;
+                terminal = consume_chunk(chunk, &mut full_content, sink, &sent)?;
                 if terminal {
                     break;
                 }
@@ -106,7 +110,7 @@ impl ChatProvider for OllamaProvider {
 
         if !terminal {
             for chunk in decoder.finish()? {
-                terminal = consume_chunk(chunk, &mut full_content, sink)?;
+                terminal = consume_chunk(chunk, &mut full_content, sink, &sent)?;
             }
         }
 
@@ -122,9 +126,13 @@ fn consume_chunk(
     chunk: OllamaChatChunk,
     full_content: &mut String,
     sink: &mut TokenSink<'_>,
+    sent: &str,
 ) -> Result<bool> {
     if let Some(error) = chunk.error {
-        return Err(anyhow!("Ollama stream error: {}", error));
+        return Err(anyhow!(
+            "Ollama stream error: {}",
+            withhold_echo(&bounded(&error), sent)
+        ));
     }
     if let Some(message) = chunk.message {
         if !message.content.is_empty() {

@@ -34,7 +34,8 @@ pub struct Playback {
 #[derive(Default)]
 struct State {
     epoch: u64,
-    child: Option<Arc<Mutex<Child>>>,
+    /// Synthesis of the next phrase overlaps playback of the current one.
+    children: Vec<Arc<Mutex<Child>>>,
 }
 
 impl Playback {
@@ -48,20 +49,20 @@ impl Playback {
 
     /// Cancels all speech work started before this call and kills the running subprocess.
     pub fn stop(&self) -> StopOutcome {
-        let child = {
+        let children = {
             let mut state = self.state.lock().unwrap();
             state.epoch += 1;
-            state.child.take()
+            std::mem::take(&mut state.children)
         };
-        match child {
-            Some(child) => {
-                let mut child = child.lock().unwrap();
-                let _ = child.kill();
-                let _ = child.wait();
-                StopOutcome::Stopped
-            }
-            None => StopOutcome::Idle,
+        if children.is_empty() {
+            return StopOutcome::Idle;
         }
+        for child in children {
+            let mut child = child.lock().unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        StopOutcome::Stopped
     }
 
     /// Runs `command` to completion unless `epoch` is cancelled first. Optional `stdin` is
@@ -80,12 +81,12 @@ impl Playback {
             if stdin.is_some() {
                 command.stdin(Stdio::piped());
             }
-            let mut child = command
+            let mut child = crate::process::hide_window(&mut command)
                 .spawn()
                 .map_err(|error| anyhow!("Failed to start speech process: {}", error))?;
             let pipe = child.stdin.take();
             let shared = Arc::new(Mutex::new(child));
-            state.child = Some(shared.clone());
+            state.children.push(shared.clone());
             (shared, pipe)
         };
         let (child, pipe) = shared;
@@ -107,13 +108,9 @@ impl Playback {
         };
 
         let mut state = self.state.lock().unwrap();
-        if state
-            .child
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, &child))
-        {
-            state.child = None;
-        }
+        state
+            .children
+            .retain(|current| !Arc::ptr_eq(current, &child));
         Ok(match outcome {
             Some(_) if state.epoch != epoch => RunOutcome::Cancelled,
             Some(status) => RunOutcome::Completed(status),
@@ -166,6 +163,26 @@ mod tests {
         assert_eq!(playback.stop(), StopOutcome::Stopped);
         let outcome = worker.join().unwrap().unwrap();
         assert!(matches!(outcome, RunOutcome::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stop_kills_overlapping_processes() {
+        let playback = Arc::new(Playback::default());
+        let epoch = playback.epoch();
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let playback = playback.clone();
+                std::thread::spawn(move || playback.run_tracked(long_running(), None, epoch))
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        assert_eq!(playback.stop(), StopOutcome::Stopped);
+        for worker in workers {
+            let outcome = worker.join().unwrap().unwrap();
+            assert!(matches!(outcome, RunOutcome::Cancelled));
+        }
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 

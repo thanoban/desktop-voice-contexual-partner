@@ -38,6 +38,13 @@ pub struct Settings {
     // Kokoro TTS (M6)
     pub kokoro_model: String,
     pub kokoro_voices: String,
+    // Quiet company (S2.5)
+    pub silent_mode: String,
+    pub checkins_enabled: String,
+    pub checkin_interval_minutes: String,
+    pub quiet_hours_start: String,
+    pub quiet_hours_end: String,
+    pub checkins_paused_until: String,
 }
 
 impl Default for Settings {
@@ -65,6 +72,12 @@ impl Default for Settings {
             custom_voices: "[]".into(),
             kokoro_model: String::new(),
             kokoro_voices: String::new(),
+            silent_mode: "false".into(),
+            checkins_enabled: "false".into(),
+            checkin_interval_minutes: "90".into(),
+            quiet_hours_start: "20:00".into(),
+            quiet_hours_end: "09:00".into(),
+            checkins_paused_until: "0".into(),
         }
     }
 }
@@ -137,6 +150,27 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
             .get("kokoro_voices")
             .cloned()
             .unwrap_or(d.kokoro_voices),
+        silent_mode: pairs.get("silent_mode").cloned().unwrap_or(d.silent_mode),
+        checkins_enabled: pairs
+            .get("checkins_enabled")
+            .cloned()
+            .unwrap_or(d.checkins_enabled),
+        checkin_interval_minutes: pairs
+            .get("checkin_interval_minutes")
+            .cloned()
+            .unwrap_or(d.checkin_interval_minutes),
+        quiet_hours_start: pairs
+            .get("quiet_hours_start")
+            .cloned()
+            .unwrap_or(d.quiet_hours_start),
+        quiet_hours_end: pairs
+            .get("quiet_hours_end")
+            .cloned()
+            .unwrap_or(d.quiet_hours_end),
+        checkins_paused_until: pairs
+            .get("checkins_paused_until")
+            .cloned()
+            .unwrap_or(d.checkins_paused_until),
     })
 }
 
@@ -148,6 +182,7 @@ pub fn update_setting(
     value: String,
 ) -> Result<(), String> {
     validate_public_setting_key(&key)?;
+    crate::companion::checkins::validate(&key, &value)?;
     if key == "selected_project_id" {
         return Err("Use select_project to change project scope".into());
     }

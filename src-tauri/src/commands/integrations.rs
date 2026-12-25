@@ -69,7 +69,7 @@ pub struct ConnectReport {
     pub discovery: SyncReport,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolCallInput {
     pub server_id: String,
     pub tool_name: String,
@@ -635,9 +635,8 @@ pub fn list_tool_approvals(
     approvals::list(&conn, pending_only.unwrap_or(true)).map_err(text_error)
 }
 
-// TODO(S3 conversation hookup): the LLM tool-calling loop should call
-// `invoke_tool` with the turn's ancestry and surface `ApprovalRequired` as a
-// native review card. Approval commands must stay user-only.
+// Conversation turns reach `invoke_tool` through `conversation::generate`.
+// Approval commands stay user-only.
 #[tauri::command]
 pub async fn invoke_mcp_tool(
     state: State<'_, AppState>,

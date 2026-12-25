@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useConversationSync } from "@/lib/useConversationSync";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useChatStore } from "@/store/chatStore";
-import { useOllamaStore } from "@/store/ollamaStore";
+import { useReadinessStore } from "@/store/readinessStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import {
   startListening,
@@ -16,7 +16,8 @@ import {
 
 export function Widget() {
   const { settings, load } = useSettingsStore();
-  const { status: ollamaStatus, startPolling } = useOllamaStore();
+  const { status, startPolling } = useReadinessStore();
+  const providerReady = status === "ready";
   const {
     messages,
     streamingContent,
@@ -37,7 +38,7 @@ export function Widget() {
     try {
       await interaction.current({
         state: useChatStore.getState,
-        disabled: ollamaStatus !== "connected",
+        disabled: !providerReady,
         start: startListening,
         stop: stopListening,
         cancel: stopSpeaking,
@@ -49,7 +50,7 @@ export function Widget() {
         useChatStore.getState().addMessage({ role: "assistant", content: `[Error: ${String(error)}]` });
       }
     }
-  }, [ollamaStatus, settings.selected_project_id]);
+  }, [providerReady, settings.selected_project_id]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -77,14 +78,14 @@ export function Widget() {
   const preview = (streamingContent || lastAssistant?.content || "").slice(-80);
 
   const statusText = {
-    idle:       ollamaStatus === "connected" ? "Press Space to speak" : "Ollama not running",
+    idle:       providerReady ? "Press Space to speak" : status === "checking" ? "Checking AI provider…" : "AI provider not ready",
     listening:  "Listening…",
     processing: "Thinking…",
     speaking:   preview || "Speaking…",
   }[state];
 
   const dotColor = {
-    idle:       ollamaStatus === "connected" ? "var(--text-dim)" : "var(--error)",
+    idle:       providerReady ? "var(--text-dim)" : "var(--error)",
     listening:  "var(--accent)",
     processing: "var(--accent-dim)",
     speaking:   "#3b82f6",
