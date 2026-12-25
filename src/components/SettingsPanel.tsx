@@ -9,6 +9,7 @@ import { ContextPermissionDialog } from "@/components/ContextPermissionDialog";
 import { ModelSetupPanel } from "@/components/ModelSetupPanel";
 import { AboutDialog } from "@/components/AboutDialog";
 import { VoiceGallery, VOICE_CATALOG } from "@/components/VoiceGallery";
+import { ProviderSettings } from "@/components/ProviderSettings";
 
 const PERSONALITIES = [
   { id: "gentle",    label: "Gentle",    desc: "Warm, patient, softly encouraging" },
@@ -318,6 +319,8 @@ export function SettingsPanel({ open, onClose }: Props) {
           )}
         </Section>
 
+        <ProviderSettings />
+
         {/* Documents */}
         <Section title="Documents">
           <p style={{ fontSize: "11px", color: "var(--text-muted)" }}>
@@ -421,7 +424,7 @@ export function SettingsPanel({ open, onClose }: Props) {
             </button>
           </div>
           <div style={{ fontSize: "10px", color: "var(--text-muted)", opacity: 0.6, textAlign: "center" }}>
-            AGPL-3.0 · All data stays on your machine
+            AGPL-3.0 · Data stays on this PC unless you choose a cloud provider
           </div>
         </div>
       </div>
