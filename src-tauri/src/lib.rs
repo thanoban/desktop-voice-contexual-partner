@@ -19,7 +19,9 @@ mod db;
 pub mod domain;
 mod embed;
 mod llm;
+mod mcp;
 mod memory;
+mod policy;
 mod rag;
 mod safety;
 mod summarize;
@@ -105,6 +107,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_shell::init())
+        .plugin(commands::integrations::lifecycle_plugin())
         .setup(|app| {
             // ── Database ──────────────────────────────────────────────────────
             let db_path = app
@@ -272,6 +275,23 @@ pub fn run() {
             commands::providers::set_provider_key,
             commands::providers::clear_provider_key,
             commands::providers::has_provider_key,
+            // Integrations: MCP, grants, approvals, activity ledger (S3.3–S3.4)
+            commands::integrations::list_mcp_servers,
+            commands::integrations::add_mcp_server,
+            commands::integrations::remove_mcp_server,
+            commands::integrations::connect_mcp_server,
+            commands::integrations::disconnect_mcp_server,
+            commands::integrations::list_mcp_tools,
+            commands::integrations::set_mcp_tool_effect,
+            commands::integrations::set_capability_grant,
+            commands::integrations::revoke_capability_grant,
+            commands::integrations::list_capability_grants,
+            commands::integrations::request_tool_approval,
+            commands::integrations::approve_tool_approval,
+            commands::integrations::deny_tool_approval,
+            commands::integrations::list_tool_approvals,
+            commands::integrations::invoke_mcp_tool,
+            commands::integrations::list_activity_ledger,
         ])
         .run(tauri::generate_context!())
         .expect("Error running VoicePartner");

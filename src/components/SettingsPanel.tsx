@@ -5,6 +5,7 @@ import { getAudioDevices, getMemoryCount, pickFile, exportConversation, type Aud
 import { useChatStore } from "@/store/chatStore";
 import { MemoryPanel } from "@/components/MemoryPanel";
 import { DocumentPanel } from "@/components/DocumentPanel";
+import { IntegrationsPanel } from "@/components/IntegrationsPanel";
 import { ContextPermissionDialog } from "@/components/ContextPermissionDialog";
 import { ModelSetupPanel } from "@/components/ModelSetupPanel";
 import { AboutDialog } from "@/components/AboutDialog";
@@ -33,6 +34,7 @@ export function SettingsPanel({ open, onClose }: Props) {
   const [memoryCount, setMemoryCount] = useState(0);
   const [memoryPanelOpen, setMemoryPanelOpen] = useState(false);
   const [documentPanelOpen, setDocumentPanelOpen] = useState(false);
+  const [integrationsPanelOpen, setIntegrationsPanelOpen] = useState(false);
   const [ctxPermOpen, setCtxPermOpen] = useState(false);
   const [setupPanelOpen, setSetupPanelOpen] = useState(false);
   const [voiceGalleryOpen, setVoiceGalleryOpen] = useState(false);
@@ -344,6 +346,29 @@ export function SettingsPanel({ open, onClose }: Props) {
           </button>
         </Section>
 
+        {/* Integrations */}
+        <Section title="Integrations">
+          <p style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+            Connect MCP tools. Each tool needs a grant per workspace; consequential actions ask every time.
+          </p>
+          <button
+            type="button"
+            onClick={() => setIntegrationsPanelOpen(true)}
+            style={{
+              background: "transparent",
+              border: "1px solid var(--text-dim)",
+              borderRadius: "6px",
+              color: "var(--text-muted)",
+              fontSize: "12px",
+              padding: "5px 10px",
+              cursor: "pointer",
+              alignSelf: "flex-start",
+            }}
+          >
+            Manage integrations
+          </button>
+        </Section>
+
         {/* Memory */}
         <Section title="Memory">
           <Label>Embedding model</Label>
@@ -431,6 +456,7 @@ export function SettingsPanel({ open, onClose }: Props) {
     </div>
     <MemoryPanel open={memoryPanelOpen} onClose={() => setMemoryPanelOpen(false)} />
     <DocumentPanel open={documentPanelOpen} onClose={() => setDocumentPanelOpen(false)} />
+    <IntegrationsPanel open={integrationsPanelOpen} onClose={() => setIntegrationsPanelOpen(false)} />
     {setupPanelOpen && <ModelSetupPanel onDone={() => setSetupPanelOpen(false)} />}
     {voiceGalleryOpen && <VoiceGallery onDone={() => setVoiceGalleryOpen(false)} />}
     {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}

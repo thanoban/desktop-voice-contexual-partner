@@ -512,3 +512,184 @@ export const clearProviderKey = (provider: ProviderKind): Promise<ProviderSettin
   invoke("clear_provider_key", { provider });
 export const hasProviderKey = (provider: ProviderKind): Promise<boolean> =>
   invoke("has_provider_key", { provider });
+
+// ── Integrations: MCP servers, grants, approvals, activity (S3.3–S3.4) ──────
+
+export type EffectClass = "read" | "reversible_write" | "external_send" | "irreversible";
+
+export type McpTransportSpec =
+  | { kind: "stdio"; executable: string; args: string[]; cwd?: string | null }
+  | { kind: "http"; url: string };
+
+export interface McpServer {
+  id: string;
+  adapter_id: "mcp_stdio" | "mcp_http";
+  display_name: string;
+  endpoint: string | null;
+  credential_ref: string | null;
+  enabled: boolean;
+  locality: "local_process" | "local_network" | "remote" | "unknown";
+  downstream_data_policy: "local_verified" | "may_use_cloud" | "cloud" | "unknown";
+  health: "unknown" | "healthy" | "degraded" | "unavailable" | "authentication_required";
+  supported_version: string | null;
+  transport: McpTransportSpec;
+  server_name: string | null;
+  server_version: string | null;
+  last_contact_at: number | null;
+  last_error: string | null;
+  created_at: number;
+  connected: boolean;
+  tool_count: number;
+}
+
+export interface McpTool {
+  connection_id: string;
+  name: string;
+  title: string | null;
+  description: string | null;
+  input_schema: unknown;
+  schema_hash: string;
+  annotation_hint: EffectClass | null;
+  user_effect: EffectClass | null;
+  effect: EffectClass;
+  available: boolean;
+  discovered_at: number;
+}
+
+export interface McpDiscoveryReport {
+  server: McpServer;
+  discovery: { added: string[]; changed: string[]; removed: string[] };
+}
+
+export interface CapabilityGrant {
+  id: string;
+  connection_id: string;
+  tool_name: string;
+  project_id: string;
+  schema_hash: string;
+  effect: EffectClass;
+  created_at: number;
+  expires_at: number | null;
+}
+
+export interface ToolApproval {
+  id: string;
+  run_id: string;
+  operation_hash: string;
+  target: string;
+  action: string;
+  change_preview: string | null;
+  data_destinations: string[];
+  expires_at: number;
+  decision: "pending" | "approved" | "denied" | "expired";
+  connection_id: string;
+  tool_name: string;
+  project_id: string;
+  effect: EffectClass;
+  state: "pending" | "approved" | "denied" | "expired" | "consumed";
+  created_at: number;
+}
+
+export interface ActivityEntry {
+  id: string;
+  request_id: string;
+  executor_id: string;
+  project_id: string | null;
+  state:
+    | "queued"
+    | "awaiting_approval"
+    | "running"
+    | "succeeded"
+    | "failed"
+    | "cancellation_requested"
+    | "cancelled"
+    | "outcome_unknown";
+  verification_state: string;
+  created_at: number;
+  updated_at: number;
+  connection_id: string;
+  tool_name: string;
+  effect: EffectClass;
+  approval_id: string | null;
+  dispatched_at: number | null;
+  completed_at: number | null;
+  summary: string | null;
+  error: string | null;
+}
+
+export interface ToolCallRequest {
+  server_id: string;
+  tool_name: string;
+  project_id: string;
+  arguments: Record<string, unknown>;
+  approval_id?: string | null;
+}
+
+export type ToolInvokeOutcome =
+  | {
+      status: "completed";
+      run: ActivityEntry;
+      result: { is_error: boolean; summary: string; structured_content: unknown } | null;
+    }
+  | { status: "approval_required"; approval: ToolApproval }
+  | { status: "refused"; code: string; message: string };
+
+export const listMcpServers = (): Promise<McpServer[]> => invoke("list_mcp_servers");
+
+export const addMcpServer = (input: {
+  display_name: string;
+  transport: McpTransportSpec;
+  bearer_token?: string | null;
+}): Promise<McpServer> => invoke("add_mcp_server", { input });
+
+export const removeMcpServer = (serverId: string): Promise<void> =>
+  invoke("remove_mcp_server", { serverId });
+
+export const connectMcpServer = (serverId: string): Promise<McpDiscoveryReport> =>
+  invoke("connect_mcp_server", { serverId });
+
+export const disconnectMcpServer = (serverId: string): Promise<boolean> =>
+  invoke("disconnect_mcp_server", { serverId });
+
+export const listMcpTools = (serverId: string): Promise<McpTool[]> =>
+  invoke("list_mcp_tools", { serverId });
+
+export const setMcpToolEffect = (
+  serverId: string,
+  toolName: string,
+  schemaHash: string,
+  effect: EffectClass | null,
+): Promise<McpTool> =>
+  invoke("set_mcp_tool_effect", { serverId, toolName, schemaHash, effect });
+
+export const setCapabilityGrant = (
+  serverId: string,
+  toolName: string,
+  projectId: string,
+  expiresInMinutes?: number | null,
+): Promise<CapabilityGrant> =>
+  invoke("set_capability_grant", { serverId, toolName, projectId, expiresInMinutes });
+
+export const revokeCapabilityGrant = (grantId: string): Promise<boolean> =>
+  invoke("revoke_capability_grant", { grantId });
+
+export const listCapabilityGrants = (projectId?: string | null): Promise<CapabilityGrant[]> =>
+  invoke("list_capability_grants", { projectId });
+
+export const requestToolApproval = (input: ToolCallRequest): Promise<ToolApproval> =>
+  invoke("request_tool_approval", { input });
+
+export const approveToolApproval = (approvalId: string): Promise<ToolApproval> =>
+  invoke("approve_tool_approval", { approvalId });
+
+export const denyToolApproval = (approvalId: string): Promise<ToolApproval> =>
+  invoke("deny_tool_approval", { approvalId });
+
+export const listToolApprovals = (pendingOnly = true): Promise<ToolApproval[]> =>
+  invoke("list_tool_approvals", { pendingOnly });
+
+export const invokeMcpTool = (input: ToolCallRequest): Promise<ToolInvokeOutcome> =>
+  invoke("invoke_mcp_tool", { input });
+
+export const listActivityLedger = (limit?: number): Promise<ActivityEntry[]> =>
+  invoke("list_activity_ledger", { limit });

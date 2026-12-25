@@ -1,6 +1,7 @@
 pub mod chat;
 pub mod context;
 pub mod history;
+pub mod integrations;
 pub mod memory;
 pub mod projects;
 pub mod providers;

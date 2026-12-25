@@ -1,0 +1,21 @@
+{
+  "id": "0f8e2a64-31a5-4c8e-9a4e-7c1f5b0d2e11",
+  "run_id": "5a4d1c2b-8e7f-4a3b-9c6d-1e2f3a4b5c6d",
+  "operation_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  "target": "Fake stdio / send_message",
+  "action": "send_message",
+  "change_preview": "{\n  \"to\": \"a@example.com\"\n}",
+  "data_destinations": ["local process node"],
+  "expires_at": 1767225600000,
+  "downstream_approval_ref": null,
+  "decision": "pending",
+  "connection_id": "server-1",
+  "tool_name": "send_message",
+  "project_id": "personal",
+  "effect": "external_send",
+  "arguments_hash": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+  "state": "pending",
+  "created_at": 1767225000000,
+  "decided_at": null,
+  "consumed_at": null
+}

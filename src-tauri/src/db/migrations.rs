@@ -273,6 +273,140 @@ pub fn run(conn: &Connection) -> anyhow::Result<()> {
         transaction.commit()?;
     }
 
+    if version < 10 {
+        // v10 (v8 was reserved but never shipped; databases may already be at v9).
+        // Integrations (S3.3–S3.4): MCP connections, discovery cache with schema
+        // hashes, grants, one-use approvals and the activity ledger. Secrets are
+        // never stored here; `credential_ref` names a Windows credential entry.
+        // Ledger rows deliberately have no foreign key so history outlives a
+        // removed connection.
+        let transaction = conn.unchecked_transaction()?;
+        transaction.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS integration_connections (
+                id                     TEXT PRIMARY KEY,
+                adapter_id             TEXT NOT NULL CHECK(adapter_id IN ('mcp_stdio', 'mcp_http')),
+                display_name           TEXT NOT NULL,
+                transport_json         TEXT NOT NULL,
+                credential_ref         TEXT,
+                enabled                INTEGER NOT NULL DEFAULT 1,
+                locality               TEXT NOT NULL DEFAULT 'unknown',
+                downstream_data_policy TEXT NOT NULL DEFAULT 'unknown',
+                health                 TEXT NOT NULL DEFAULT 'unknown',
+                protocol_version       TEXT,
+                server_name            TEXT,
+                server_version         TEXT,
+                last_contact_at        INTEGER,
+                last_error             TEXT,
+                created_at             INTEGER NOT NULL,
+                updated_at             INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS capability_snapshots (
+                connection_id      TEXT NOT NULL
+                                   REFERENCES integration_connections(id) ON DELETE CASCADE,
+                tool_name          TEXT NOT NULL,
+                title              TEXT,
+                description        TEXT,
+                input_schema_json  TEXT NOT NULL,
+                output_schema_json TEXT,
+                annotations_json   TEXT,
+                schema_hash        TEXT NOT NULL,
+                user_effect        TEXT CHECK(user_effect IS NULL OR user_effect IN
+                                   ('read', 'reversible_write', 'external_send', 'irreversible')),
+                available          INTEGER NOT NULL DEFAULT 1,
+                first_seen_at      INTEGER NOT NULL,
+                discovered_at      INTEGER NOT NULL,
+                PRIMARY KEY (connection_id, tool_name)
+            );
+
+            CREATE TABLE IF NOT EXISTS permission_grants (
+                id            TEXT PRIMARY KEY,
+                connection_id TEXT NOT NULL
+                              REFERENCES integration_connections(id) ON DELETE CASCADE,
+                tool_name     TEXT NOT NULL,
+                project_id    TEXT NOT NULL,
+                schema_hash   TEXT NOT NULL,
+                effect        TEXT NOT NULL CHECK(effect IN
+                              ('read', 'reversible_write', 'external_send', 'irreversible')),
+                created_at    INTEGER NOT NULL,
+                expires_at    INTEGER,
+                revoked_at    INTEGER,
+                revoke_reason TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_permission_grants_scope
+                ON permission_grants(connection_id, tool_name, project_id, revoked_at);
+
+            CREATE TABLE IF NOT EXISTS approval_requests (
+                id               TEXT PRIMARY KEY,
+                run_id           TEXT NOT NULL,
+                connection_id    TEXT NOT NULL
+                                 REFERENCES integration_connections(id) ON DELETE CASCADE,
+                tool_name        TEXT NOT NULL,
+                project_id       TEXT NOT NULL,
+                effect           TEXT NOT NULL,
+                arguments_hash   TEXT NOT NULL,
+                operation_hash   TEXT NOT NULL,
+                target           TEXT NOT NULL,
+                change_preview   TEXT,
+                data_destination TEXT NOT NULL,
+                decision         TEXT NOT NULL CHECK(decision IN
+                                 ('pending', 'approved', 'denied', 'expired', 'consumed')),
+                created_at       INTEGER NOT NULL,
+                expires_at       INTEGER NOT NULL,
+                decided_at       INTEGER,
+                consumed_at      INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_approval_requests_open
+                ON approval_requests(decision, expires_at);
+
+            CREATE TABLE IF NOT EXISTS execution_runs (
+                id                    TEXT PRIMARY KEY,
+                request_id            TEXT NOT NULL UNIQUE,
+                executor_id           TEXT NOT NULL,
+                capability_id         TEXT NOT NULL,
+                connection_id         TEXT NOT NULL,
+                tool_name             TEXT NOT NULL,
+                project_id            TEXT NOT NULL,
+                session_id            TEXT,
+                arguments_hash        TEXT NOT NULL,
+                approved_request_hash TEXT,
+                grant_id              TEXT,
+                approval_id           TEXT,
+                effect                TEXT NOT NULL,
+                state                 TEXT NOT NULL CHECK(state IN
+                                      ('queued', 'awaiting_approval', 'running', 'succeeded',
+                                       'failed', 'cancellation_requested', 'cancelled',
+                                       'outcome_unknown')),
+                sequence              INTEGER NOT NULL,
+                created_at            INTEGER NOT NULL,
+                updated_at            INTEGER NOT NULL,
+                dispatched_at         INTEGER,
+                completed_at          INTEGER,
+                summary               TEXT,
+                error                 TEXT,
+                verification_state    TEXT NOT NULL DEFAULT 'unverified'
+            );
+            CREATE INDEX IF NOT EXISTS idx_execution_runs_created
+                ON execution_runs(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_execution_runs_state
+                ON execution_runs(state, updated_at);
+
+            CREATE TABLE IF NOT EXISTS execution_events (
+                run_id      TEXT NOT NULL REFERENCES execution_runs(id) ON DELETE CASCADE,
+                sequence    INTEGER NOT NULL,
+                state       TEXT NOT NULL,
+                occurred_at INTEGER NOT NULL,
+                detail      TEXT,
+                PRIMARY KEY (run_id, sequence)
+            );
+
+            INSERT INTO schema_version VALUES (10);
+            ",
+        )?;
+        transaction.commit()?;
+    }
+
     // Future migrations go here as `if version < N { ... }` blocks.
     // Never edit a migration that has already been applied.
 

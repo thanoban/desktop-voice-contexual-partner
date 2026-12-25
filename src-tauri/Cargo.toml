@@ -43,6 +43,7 @@ uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+sha2 = "0.10"                    # Document, download and MCP schema hashes
 
 # OS keychain: provider API keys (S3) and the DB key. Without a platform
 # feature keyring 3 silently uses an in-memory mock store.
@@ -54,10 +55,6 @@ dirs-next = "2"
 # Document ingestion (M3)
 pdf-extract = "0.7"
 zip = "2"
-sha2 = "0.10"                    # Document content identity (S6.1)
-
-# Download integrity (S0.4)
-sha2 = "0.10"
 
 [profile.dev]
 incremental = true

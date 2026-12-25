@@ -48,6 +48,8 @@ Interruption retains generated text for history with an interrupted marker and s
 
 Tool annotations from MCP are hints. Local policy assigns final effect classification. Unclassified capabilities default to review-required and cannot receive standing mutation grants.
 
+Current S3.3–S3.4 implementation (2026-10-30, unit-tested against fakes, not live-qualified): MCP connections reuse `IntegrationConnection` (plus transport, server identity, last contact/error), ledger entries reuse `ExecutionRun` (plus connection, tool, effect class, grant/approval IDs, dispatch/completion times, bounded summary/error), and approvals reuse `ApprovalRequest` (plus connection, tool, project, effect, argument hash and a `consumed` state; see `contracts/schema/approval-request.schema.json`). Effect classes are `read`, `reversible_write`, `external_send`, `irreversible`; unreviewed tools are `irreversible`. Approval TTL is ten minutes. Lifecycle transitions are validated with `RunState::may_transition_to`. Details: [integrations §8](integrations.md#8-current-implementation-s33s34-2026-10-30).
+
 ### Run lifecycle
 
 ```mermaid
@@ -148,7 +150,7 @@ Sensitive retained text and indexes reside in the encrypted DB. Artifacts stay i
 
 1. Inventory data, model paths, and schema v6; create a verified backup and restore point.
 2. Append transactional migration v7 for project IDs, partner settings, turn lifecycle metadata, and provenance defaults. Assign old content to a clearly labeled personal/default workspace; never infer client identity.
-3. Add v8 connection, grants, approvals, runs/events, and usage tables for integration work.
+3. Add v8 connection, grants, approvals, runs/events, and usage tables for integration work. Implemented 2026-10-30 as `integration_connections`, `capability_snapshots` (discovery cache with `schema_hash` and the user's per-hash effect review), `permission_grants`, `approval_requests`, `execution_runs` and `execution_events`, in one transaction; ledger rows have no foreign key so history survives removing a connection. `usage_records` is not part of v8 and remains planned.
 4. Add v9 document identity, versioned chunks, FTS5 and the qualified vector schema. Rebuild derived indexes in a resumable background job.
 5. Convert SQLite to SQLCipher using a new DB file, key in Windows credential store, row-count/integrity checks, and atomic switch. Test SQLCipher + FTS5 + vector extension compatibility in S0 before committing dependencies.
 6. Keep legacy embeddings with unknown model provenance out of semantic comparisons; rebuild from retained source text. Lexical retrieval provides a disclosed interim path.

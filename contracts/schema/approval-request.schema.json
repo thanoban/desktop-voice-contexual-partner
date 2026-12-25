@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voicepartner.local/contracts/approval-request.schema.json",
+  "title": "VoicePartner one-use approval request",
+  "description": "Domain ApprovalRequest. The integration commands add connection_id, tool_name, project_id, effect, arguments_hash, state, created_at, decided_at and consumed_at alongside these fields.",
+  "type": "object",
+  "required": ["id", "run_id", "operation_hash", "target", "action", "data_destinations", "expires_at", "decision"],
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "run_id": { "type": "string", "format": "uuid" },
+    "operation_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "target": { "type": "string", "minLength": 1 },
+    "action": { "type": "string", "minLength": 1 },
+    "change_preview": { "type": ["string", "null"] },
+    "data_destinations": { "type": "array", "items": { "type": "string" } },
+    "expires_at": { "type": "integer", "minimum": 0 },
+    "downstream_approval_ref": { "type": ["string", "null"] },
+    "decision": { "enum": ["pending", "approved", "denied", "expired"] },
+    "effect": { "enum": ["read", "reversible_write", "external_send", "irreversible"] },
+    "state": { "enum": ["pending", "approved", "denied", "expired", "consumed"] }
+  }
+}
