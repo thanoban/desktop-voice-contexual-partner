@@ -3,7 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';" />
+    <!-- The packaged app's Content-Security-Policy is app.security.csp in
+         src-tauri/tauri.conf.json, sent as a response header by Tauri. A meta
+         policy here would be enforced in addition and block Tauri IPC
+         (connect-src) and the Vite dev server's HMR client. -->
     <title>VoicePartner</title>
   </head>
   <body>

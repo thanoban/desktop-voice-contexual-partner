@@ -290,6 +290,48 @@ export interface SetupStatus {
   kokoro_lib_ok: boolean;
   kokoro_model_path: string;
   kokoro_voices_path: string;
+  /** Download manifest inventory with integrity and license per artifact (S0.4). */
+  artifacts: ArtifactStatus[];
+}
+
+/** verified/unverified/mismatch come from the last recorded download. */
+export type IntegrityState =
+  | "verified"
+  | "unverified"
+  | "mismatch"
+  | "not_recorded"
+  | "missing"
+  | "manual";
+
+export interface ArtifactStatus {
+  id: string;
+  tool: string;
+  label: string;
+  kind: "archive" | "model" | "voice-model" | "voice-config";
+  acquisition: "download" | "manual";
+  url: string;
+  version: string;
+  revision: string | null;
+  size_bytes: number;
+  platforms: string[];
+  prerequisites: string[];
+  license: string;
+  license_url: string;
+  expected_sha256: string | null;
+  sha256_note: string | null;
+  integrity: IntegrityState;
+  actual_sha256: string | null;
+  recorded_at_ms: number | null;
+}
+
+export interface IntegrityRecord {
+  artifact_id: string;
+  status: "verified" | "unverified" | "mismatch";
+  expected_sha256: string | null;
+  actual_sha256: string;
+  size_bytes: number;
+  version: string;
+  recorded_at_ms: number;
 }
 
 export interface DownloadProgress {
@@ -301,6 +343,7 @@ export interface DownloadProgress {
 export interface DownloadDone {
   tool: string;
   path: string;
+  integrity: IntegrityRecord[];
 }
 
 export const checkSetup = (): Promise<SetupStatus> =>

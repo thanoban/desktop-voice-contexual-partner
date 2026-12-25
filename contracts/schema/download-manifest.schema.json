@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://voicepartner.local/contracts/download-manifest.schema.json",
+  "title": "VoicePartner download manifest",
+  "description": "Pinned inventory of artifacts setup downloads or recommends. The embedded instance is src-tauri/resources/download-manifest.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "updated", "artifacts"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "updated": { "type": "string", "format": "date" },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/artifact" }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "tool", "label", "kind", "acquisition", "url", "version", "revision",
+        "size_bytes", "sha256", "sha256_source", "sha256_note", "license", "license_url",
+        "platforms", "prerequisites", "install_path", "archive"
+      ],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+        "tool": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "kind": { "enum": ["archive", "model", "voice-model", "voice-config"] },
+        "acquisition": { "enum": ["download", "manual"] },
+        "url": {
+          "type": "string",
+          "pattern": "^https://",
+          "not": { "pattern": "(/latest/|/resolve/main/)" }
+        },
+        "version": { "type": "string", "minLength": 1 },
+        "revision": { "type": ["string", "null"] },
+        "size_bytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "oneOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "sha256_source": {
+          "enum": ["huggingface-lfs-oid", "derived-from-git-blob", "github-release-digest", null]
+        },
+        "sha256_note": { "type": ["string", "null"] },
+        "license": { "type": "string", "minLength": 1 },
+        "license_url": { "type": "string", "minLength": 1 },
+        "platforms": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "prerequisites": { "type": "array", "items": { "type": "string" } },
+        "install_path": {
+          "type": ["string", "null"],
+          "not": { "pattern": "(^[/\\\\]|\\.\\.|:)" }
+        },
+        "archive": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["max_entries", "max_uncompressed_bytes", "entrypoint"],
+              "properties": {
+                "max_entries": { "type": "integer", "minimum": 1 },
+                "max_uncompressed_bytes": { "type": "integer", "minimum": 1 },
+                "entrypoint": { "type": "string", "minLength": 1 }
+              }
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "sha256": { "type": "null" } } },
+          "then": { "properties": { "sha256_note": { "type": "string", "minLength": 1 } } },
+          "else": { "properties": { "sha256_source": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "acquisition": { "const": "download" } } },
+          "then": { "properties": { "install_path": { "type": "string", "minLength": 1 } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "archive" }, "acquisition": { "const": "download" } } },
+          "then": { "properties": { "archive": { "type": "object" } } }
+        }
+      ]
+    }
+  }
+}

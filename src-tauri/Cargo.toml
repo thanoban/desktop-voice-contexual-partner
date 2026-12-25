@@ -54,6 +54,9 @@ dirs-next = "2"
 pdf-extract = "0.7"
 zip = "2"
 
+# Download integrity (S0.4)
+sha2 = "0.10"
+
 [profile.dev]
 incremental = true
 

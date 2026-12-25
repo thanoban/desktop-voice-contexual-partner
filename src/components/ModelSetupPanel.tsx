@@ -9,6 +9,8 @@ import {
   onDownloadError,
   type SetupStatus,
   type DownloadProgress,
+  type ArtifactStatus,
+  type IntegrityState,
 } from "@/lib/tauri";
 
 interface Props {
@@ -26,32 +28,30 @@ interface ToolState {
 
 type SetupBoolKey = "piper_ok" | "piper_voice_ok" | "whisper_model_ok";
 
+// Sizes, versions, hashes and licenses come from the backend download
+// manifest (status.artifacts), so this list only names the rows.
 const TOOLS: Array<{
   id: ToolId;
   label: string;
   desc: string;
-  size: string;
   okKey: SetupBoolKey;
 }> = [
   {
     id: "piper_windows",
     label: "Piper TTS binary",
     desc: "Text-to-speech engine (Windows)",
-    size: "~18 MB",
     okKey: "piper_ok",
   },
   {
     id: "piper_voice_amy",
     label: "Amy voice model",
     desc: "English US female voice",
-    size: "~65 MB",
     okKey: "piper_voice_ok",
   },
   {
     id: "whisper_model_base_en",
     label: "Whisper base.en model",
     desc: "Speech-to-text model",
-    size: "~141 MB",
     okKey: "whisper_model_ok",
   },
 ];
@@ -94,12 +94,14 @@ export function ModelSetupPanel({ onDone }: Props) {
         if (id === "whisper_model_base_en") await update("whisper_model", d.path);
         await refresh();
       }),
-      onDownloadError((d) => {
+      onDownloadError(async (d) => {
         const id = d.tool as ToolId;
         setTools((prev) => ({
           ...prev,
           [id]: { ...prev[id], downloading: false, error: d.error, progress: null },
         }));
+        // A hash mismatch is recorded by the backend; show it.
+        await refresh();
       }),
     ]);
 
@@ -151,6 +153,8 @@ export function ModelSetupPanel({ onDone }: Props) {
         style={{
           width: "100%",
           maxWidth: "440px",
+          maxHeight: "100%",
+          overflowY: "auto",
           background: "var(--bg-surface)",
           borderRadius: "16px",
           padding: "24px",
@@ -180,6 +184,7 @@ export function ModelSetupPanel({ onDone }: Props) {
                 key={tool.id}
                 tool={tool}
                 ok={ok}
+                artifacts={status?.artifacts.filter((a) => a.tool === tool.id) ?? []}
                 state={ts}
                 onDownload={() => startDownload(tool.id)}
                 onBrowse={
@@ -195,7 +200,10 @@ export function ModelSetupPanel({ onDone }: Props) {
         </div>
 
         {/* Whisper binary (not auto-downloadable) */}
-        <WhisperBinaryRow onBrowse={() => browseBinary("whisper_binary")} />
+        <WhisperBinaryRow
+          recommended={status?.artifacts.find((a) => a.tool === "whisper_binary")}
+          onBrowse={() => browseBinary("whisper_binary")}
+        />
 
         <div style={{ display: "flex", gap: "10px" }}>
           <button type="button" onClick={onDone} style={secondaryBtn}>
@@ -217,12 +225,13 @@ export function ModelSetupPanel({ onDone }: Props) {
 interface ToolRowProps {
   tool: (typeof TOOLS)[number];
   ok: boolean;
+  artifacts: ArtifactStatus[];
   state: ToolState;
   onDownload: () => void;
   onBrowse?: () => void;
 }
 
-function ToolRow({ tool, ok, state, onDownload, onBrowse }: ToolRowProps) {
+function ToolRow({ tool, ok, artifacts, state, onDownload, onBrowse }: ToolRowProps) {
   const pct =
     state.progress && state.progress.total > 0
       ? Math.round((state.progress.downloaded / state.progress.total) * 100)
@@ -247,7 +256,9 @@ function ToolRow({ tool, ok, state, onDownload, onBrowse }: ToolRowProps) {
             {tool.label}
           </div>
           <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-            {tool.desc} · {tool.size}
+            {tool.desc}
+            {artifacts.length > 0 &&
+              ` · ${fmtBytes(artifacts.reduce((n, a) => n + a.size_bytes, 0))}`}
           </div>
         </div>
         {!ok && !state.downloading && (
@@ -266,6 +277,10 @@ function ToolRow({ tool, ok, state, onDownload, onBrowse }: ToolRowProps) {
           <span style={{ fontSize: "11px", color: "var(--text-muted)" }}>Saved</span>
         )}
       </div>
+
+      {artifacts.map((a) => (
+        <ArtifactIntegrity key={a.id} artifact={a} toolOk={ok} />
+      ))}
 
       {state.downloading && (
         <div>
@@ -305,7 +320,13 @@ function ToolRow({ tool, ok, state, onDownload, onBrowse }: ToolRowProps) {
   );
 }
 
-function WhisperBinaryRow({ onBrowse }: { onBrowse: () => void }) {
+function WhisperBinaryRow({
+  recommended,
+  onBrowse,
+}: {
+  recommended?: ArtifactStatus;
+  onBrowse: () => void;
+}) {
   return (
     <div
       style={{
@@ -314,25 +335,110 @@ function WhisperBinaryRow({ onBrowse }: { onBrowse: () => void }) {
         padding: "12px 14px",
         border: "1px solid var(--text-dim)",
         display: "flex",
-        alignItems: "center",
-        gap: "10px",
+        flexDirection: "column",
+        gap: "8px",
       }}
     >
-      <span style={{ fontSize: "14px" }}>○</span>
-      <div style={{ flex: 1 }}>
-        <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)" }}>
-          whisper.cpp binary
+      <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+        <span style={{ fontSize: "14px" }}>○</span>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-primary)" }}>
+            whisper.cpp binary
+          </div>
+          <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
+            Not downloaded by the app. Extract the recommended build and select{" "}
+            <code style={codeStyle}>whisper-cli.exe</code>
+          </div>
         </div>
-        <div style={{ fontSize: "11px", color: "var(--text-muted)" }}>
-          Download from{" "}
-          <code style={{ fontSize: "10px", background: "rgba(255,255,255,0.06)", padding: "1px 4px", borderRadius: "3px" }}>
-            github.com/ggerganov/whisper.cpp/releases
-          </code>
-        </div>
+        <button type="button" onClick={onBrowse} style={smallSecondaryBtn}>
+          Browse
+        </button>
       </div>
-      <button type="button" onClick={onBrowse} style={smallSecondaryBtn}>
-        Browse
-      </button>
+      {recommended && (
+        <div style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: 1.6, wordBreak: "break-all" }}>
+          Recommended: {recommended.version} · {fmtBytes(recommended.size_bytes)}
+          <br />
+          <code style={codeStyle}>{recommended.url}</code>
+          {recommended.expected_sha256 && (
+            <>
+              <br />
+              SHA-256 <code style={codeStyle}>{recommended.expected_sha256}</code>
+            </>
+          )}
+          <br />
+          License: {recommended.license}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const INTEGRITY_LABEL: Record<IntegrityState, { text: string; color: string }> = {
+  verified:     { text: "Verified",      color: "var(--success)" },
+  unverified:   { text: "Unverified",    color: "var(--warning)" },
+  mismatch:     { text: "Hash mismatch", color: "var(--error)" },
+  not_recorded: { text: "Not checked",   color: "var(--text-muted)" },
+  missing:      { text: "Not installed", color: "var(--text-muted)" },
+  manual:       { text: "Manual",        color: "var(--text-muted)" },
+};
+
+/** One manifest artifact: integrity outcome, hash evidence and license. */
+function ArtifactIntegrity({ artifact: a, toolOk }: { artifact: ArtifactStatus; toolOk: boolean }) {
+  // A legacy install or a file chosen with Browse satisfies the tool without
+  // living at the manifest path; it exists but was never checked.
+  const state: IntegrityState = toolOk && a.integrity === "missing" ? "not_recorded" : a.integrity;
+  const label = INTEGRITY_LABEL[state];
+  const short = (h: string | null) => (h ? `${h.slice(0, 12)}…` : "unknown");
+  let detail: string;
+  switch (state) {
+    case "verified":
+      detail = `SHA-256 ${short(a.actual_sha256)} matches the pinned hash`;
+      break;
+    case "unverified":
+      detail = `No published hash; computed SHA-256 ${short(a.actual_sha256)}`;
+      break;
+    case "mismatch":
+      detail = `Expected ${short(a.expected_sha256)}, received ${short(a.actual_sha256)}; download discarded`;
+      break;
+    case "not_recorded":
+      detail = "In use, but not installed by a recorded download";
+      break;
+    default:
+      detail = a.expected_sha256
+        ? `Will be checked against pinned SHA-256 ${short(a.expected_sha256)}`
+        : "No published hash; will install as unverified";
+  }
+  // Full hashes stay available on hover without widening the panel.
+  const hover = [
+    a.expected_sha256 && `Pinned: ${a.expected_sha256}`,
+    a.actual_sha256 && `Computed: ${a.actual_sha256}`,
+    a.sha256_note,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return (
+    <div
+      style={{ fontSize: "10px", color: "var(--text-muted)", lineHeight: 1.5, paddingLeft: "24px" }}
+      title={hover}
+    >
+      <div style={{ display: "flex", gap: "6px", alignItems: "baseline", flexWrap: "wrap" }}>
+        <span
+          style={{
+            color: label.color,
+            border: `1px solid ${label.color}`,
+            borderRadius: "4px",
+            padding: "0 4px",
+            fontWeight: 600,
+          }}
+        >
+          {label.text}
+        </span>
+        <span style={{ color: "var(--text-primary)" }}>{a.label}</span>
+        <span>{a.version}</span>
+      </div>
+      <div style={{ wordBreak: "break-all" }}>{detail}</div>
+      <div>License: {a.license}</div>
     </div>
   );
 }
@@ -343,6 +449,13 @@ function fmtBytes(n: number): string {
 }
 
 // ── Styles ────────────────────────────────────────────────────────────────────
+
+const codeStyle: React.CSSProperties = {
+  fontSize: "10px",
+  background: "rgba(255,255,255,0.06)",
+  padding: "1px 4px",
+  borderRadius: "3px",
+};
 
 const primaryBtn: React.CSSProperties = {
   flex: 1,

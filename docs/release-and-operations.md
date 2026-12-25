@@ -56,6 +56,7 @@ Before beta:
 - Package only qualified workers/models or provide hash-verified user downloads. Never ship unreviewed dynamic executables.
 - Run migration backup/restore and failed-update rollback tests. Do not make an update that can strand the user's only database copy.
 - Make repair/re-download idempotent and atomic. Preserve user models/voices until the replacement is verified.
+- Current downloads (S0.4, unit-tested, not live-qualified): every artifact `download_tool` fetches is pinned in `src-tauri/resources/download-manifest.json` and listed in [the model inventory](model-inventory.md). Downloads stream to a temporary file, are bounded by the exact manifest size, are SHA-256 checked and fsynced, and are renamed into place only after verification; failures and cancellation delete the temporary file and keep the previous copy. Piper runtime, Kokoro model and Kokoro voices have no upstream hash and install as `unverified` with the computed hash recorded and shown. A release must either obtain authoritative hashes for those three or host its own reviewed, hashed copies.
 - Ensure uninstall removes application-managed temporary/worker data according to the disclosed retention choice, while user-selected project artifacts remain user-controlled.
 - Keep feature flags for integrations, local API, check-ins, and hands-free mode. Default unqualified or privacy-sensitive features off.
 

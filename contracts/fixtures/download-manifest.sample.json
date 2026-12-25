@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "updated": "2026-10-30",
+  "artifacts": [
+    {
+      "id": "fixture-pinned-model",
+      "tool": "fixture_model",
+      "label": "Pinned fixture model",
+      "kind": "model",
+      "acquisition": "download",
+      "url": "https://example.test/models/v1.0.0/model.bin",
+      "version": "v1.0.0",
+      "revision": "0123456789abcdef0123456789abcdef01234567",
+      "size_bytes": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "sha256_source": "huggingface-lfs-oid",
+      "sha256_note": null,
+      "license": "MIT",
+      "license_url": "https://example.test/LICENSE",
+      "platforms": ["any"],
+      "prerequisites": [],
+      "install_path": "fixture/model.bin",
+      "archive": null
+    },
+    {
+      "id": "fixture-unpinned-archive",
+      "tool": "fixture_runtime",
+      "label": "Unpinned fixture runtime",
+      "kind": "archive",
+      "acquisition": "download",
+      "url": "https://example.test/releases/download/2026.10.30/runtime.zip",
+      "version": "2026.10.30",
+      "revision": null,
+      "size_bytes": 1024,
+      "sha256": null,
+      "sha256_source": null,
+      "sha256_note": "Upstream publishes no checksum; installs as unverified with the computed hash recorded.",
+      "license": "MIT",
+      "license_url": "https://example.test/LICENSE",
+      "platforms": ["windows-x86_64"],
+      "prerequisites": ["Windows 10/11 x64"],
+      "install_path": "fixture/runtime",
+      "archive": {
+        "max_entries": 64,
+        "max_uncompressed_bytes": 1048576,
+        "entrypoint": "runtime.exe"
+      }
+    },
+    {
+      "id": "fixture-manual-binary",
+      "tool": "fixture_manual",
+      "label": "Manually installed fixture binary",
+      "kind": "archive",
+      "acquisition": "manual",
+      "url": "https://example.test/releases/download/b1/tool.zip",
+      "version": "b1",
+      "revision": null,
+      "size_bytes": 2048,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sha256_source": "github-release-digest",
+      "sha256_note": "Recommended build; the app does not download it.",
+      "license": "MIT",
+      "license_url": "https://example.test/LICENSE",
+      "platforms": ["windows-x86_64"],
+      "prerequisites": [],
+      "install_path": null,
+      "archive": null
+    }
+  ]
+}
