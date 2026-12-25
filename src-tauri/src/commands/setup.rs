@@ -688,7 +688,7 @@ fn download_client() -> Result<reqwest::Client, String> {
 
 enum InstallError {
     /// Pinned hash did not match; carries the record to persist.
-    Mismatch(IntegrityRecord, String),
+    Mismatch(Box<IntegrityRecord>, String),
     Failed(String),
 }
 
@@ -736,7 +736,7 @@ async fn install_artifact(
                 version: spec.version.clone(),
                 recorded_at_ms: now_ms(),
             };
-            return Err(InstallError::Mismatch(record, message));
+            return Err(InstallError::Mismatch(Box::new(record), message));
         }
         Err(e) => return Err(failed(format!("{}: {e}", spec.label))),
     };
